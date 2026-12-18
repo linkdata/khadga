@@ -183,3 +183,15 @@ func TestResumeTranscriptRequiresPrivateFile(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedCallKeepsArguments(t *testing.T) {
+	const args = `{"path":"file","offset":3,"content":"rejected text"}`
+	item, err := json.Marshal(map[string]string{"type": "function_call", "name": "write", "call_id": "x", "arguments": args})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := (result{Failure: "invalid", Output: []jsontext.Value{item}}).events(1)
+	if err != nil || len(events) != 1 || events[0].Role != "invalid_call" || events[0].Content != args {
+		t.Fatal("lost rejected arguments")
+	}
+}

@@ -17,17 +17,18 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const assessUsage = "assess (-guest DIR [-keep] | -resume DIR) [-gateway [-chat]]"
+const assessUsage = "assess (-guest DIR [-keep] | -export FILE | -resume DIR) [-gateway [-chat]]"
 
 func assess(args []string, stdin io.Reader) error {
 	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
 	guest := flags.String("guest", "", "synthetic guest capture directory containing serial.log and mem.raw")
+	export := flags.String("export", "", "probe one small text export and keep the result")
 	resume := flags.String("resume", "", "resume an existing private assessment directory")
 	gateway := flags.Bool("gateway", false, "use the configured private HTTPS model gateway with a bearer token on stdin")
 	chat := flags.Bool("chat", false, "use Chat Completions instead of Responses with -gateway")
 	keep := flags.Bool("keep", false, "also keep the synthetic project and images")
-	if flags.Parse(args) != nil || flags.NArg() != 0 || (*guest == "") == (*resume == "") ||
-		(*resume != "" && *keep) || (*chat && !*gateway) {
+	if flags.Parse(args) != nil || flags.NArg() != 0 || (*guest != "" && *export != "") ||
+		(*guest == "" && *export == "") == (*resume == "") || (*guest == "" && *keep) || (*chat && !*gateway) {
 		return errors.New("usage: khadga " + assessUsage)
 	}
 	cfg := settings.Defaults()
@@ -58,8 +59,8 @@ func assess(args []string, stdin io.Reader) error {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "assessment:", root)
-	result, runErr := assessment.Run(ctx, root, *guest, cfg, assessment.Options{Resume: *resume != "", Token: token, Chat: *chat, Monitor: os.Stderr})
-	if *resume == "" && !*keep {
+	result, runErr := assessment.Run(ctx, root, *guest, cfg, assessment.Options{Export: *export, Resume: *resume != "", Token: token, Chat: *chat, Monitor: os.Stderr})
+	if *resume == "" && !*keep && (*export == "" || runErr != nil) {
 		// Keep interrupted projects once the supervisor has saved a checkpoint.
 		if _, err := os.Lstat(filepath.Join(root, "run.json")); runErr == nil || errors.Is(err, os.ErrNotExist) {
 			if runErr != nil {
@@ -90,5 +91,5 @@ func newAssessmentDir() (string, error) {
 	if err != nil || !info.IsDir() || info.Mode().Perm()&0077 != 0 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return "", errors.New("assessment logs require a private, user-owned directory")
 	}
-	return os.MkdirTemp(base, "khadga-synthetic-")
+	return os.MkdirTemp(base, "khadga-")
 }

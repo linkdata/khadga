@@ -17,6 +17,7 @@ type Activity string
 
 const (
 	Synthetic Activity = "synthetic"
+	Probe     Activity = "probe"
 	Analysis  Activity = "analysis"
 	Draft     Activity = "draft"
 	Fix       Activity = "fix"
@@ -40,6 +41,8 @@ func (a Activity) bindings() []binding {
 	switch a {
 	case Synthetic:
 		return append(base, exports)
+	case Probe:
+		return append(base, binding{path: "04_case/findings.md"})
 	case Analysis:
 		return append(base, binding{path: "04_case/log.md"}, binding{path: "04_case/findings.md"}, exports)
 	case Draft, Fix:

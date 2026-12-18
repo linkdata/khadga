@@ -94,3 +94,26 @@ func TestAssessmentResume(t *testing.T) {
 		t.Fatalf("unexpected new assessment: %v, %v", files, err)
 	}
 }
+
+func TestExportOptions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	for _, args := range [][]string{
+		{"-export", "a", "-guest", "b"}, {"-export", "a", "-resume", "b"},
+		{"-export", "a", "-chat"}, {"-export", "a", "-keep"}, {"-export", "a", "extra"},
+	} {
+		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Errorf("accepted %v: %v", args, err)
+		}
+	}
+	src := filepath.Join(t.TempDir(), "one-line")
+	if err := os.WriteFile(src, []byte("one line\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := assess([]string{"-export", src}, nil); err == nil || !strings.Contains(err.Error(), "records") {
+		t.Fatalf("expected export validation before model access: %v", err)
+	}
+	if files, err := os.ReadDir(filepath.Join(home, ".local/state/khadga/assessments")); err != nil || len(files) != 0 {
+		t.Fatal("failed import left private files")
+	}
+}

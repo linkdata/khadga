@@ -39,38 +39,58 @@ func checkChatJSON(t *testing.T, data jsontext.Value, expected string) {
 
 func TestChatToolReplay(t *testing.T) {
 	const (
-		user   = `{"role":"user","content":"Write x."}`
-		tool   = `"name":"write","strict":true,"parameters":{"type":"object"}`
-		args   = `"{\"path\":\"a\",\"content\":\"x\"}"`
-		call   = `{"type":"function_call","call_id":"c","name":"write","arguments":` + args + `,"chat_text":"Writing","reasoning_content":"<think>plan"}`
-		replay = user + `,{"role":"assistant","content":"Writing","reasoning_content":"<think>plan","tool_calls":[{"id":"c","type":"function","function":{"name":"write","arguments":` + args + `}}]},{"role":"tool","tool_call_id":"c","content":"written"}`
-		answer = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<think>x</think>Done."}]}`
+		user      = `{"role":"user","content":"Read both ranges and write x."}`
+		readTool  = `"name":"read","strict":true,"parameters":{"type":"object"}`
+		writeTool = `"name":"write","strict":true,"parameters":{"type":"object"}`
+		readArgs  = `"{\"path\":\"b\",\"offset\":0}"`
+		readCall  = `{"type":"function_call","call_id":"a","name":"read","arguments":` + readArgs + `,"chat_text":"Reading","reasoning_content":"first"}`
+		readBack  = user + `,{"role":"assistant","content":"Reading","reasoning_content":"first","tool_calls":[{"id":"a","type":"function","function":{"name":"read","arguments":` + readArgs + `}}]},{"role":"tool","tool_call_id":"a","content":"x, next 1"}`
+		nextArgs  = `"{\"path\":\"b\",\"offset\":1}"`
+		nextCall  = `{"type":"function_call","call_id":"b","name":"read","arguments":` + nextArgs + `,"reasoning_content":"next"}`
+		nextBack  = readBack + `,{"role":"assistant","content":"","reasoning_content":"next","tool_calls":[{"id":"b","type":"function","function":{"name":"read","arguments":` + nextArgs + `}}]},{"role":"tool","tool_call_id":"b","content":"y, end"}`
+		args      = `"{\"path\":\"a\",\"content\":\"x\"}"`
+		call      = `{"type":"function_call","call_id":"c","name":"write","arguments":` + args + `,"chat_text":"Writing","reasoning_content":"<think>plan"}`
+		replay    = nextBack + `,{"role":"assistant","content":"Writing","reasoning_content":"<think>plan","tool_calls":[{"id":"c","type":"function","function":{"name":"write","arguments":` + args + `}}]},{"role":"tool","tool_call_id":"c","content":"written"}`
+		answer    = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<think>x</think>Done."}]}`
 	)
-	first := ": keepalive\r\n\r\nevent: message\r\n" + chatDelta(`{"role":"assistant","content":null}`) +
+	first := chatDelta(`{"content":"Reading","reasoning_content":"first"}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"id":"a","type":"function","function":{"name":"read","arguments":"{\"path\":\"b\",\"off"}}]}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"function":{"arguments":"set\":0}"}}]}`) +
+		chatFinish + chatUsage + chatDone
+	next := chatDelta(`{"reasoning_content":"next"}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"id":"b","type":"function","function":{"name":"read","arguments":`+nextArgs+`}}]}`) +
+		chatFinish + chatUsage + chatDone
+	write := ": keepalive\r\n\r\nevent: message\r\n" + chatDelta(`{"role":"assistant","content":null}`) +
 		chatDelta(`{"reasoning_content":"<think>"}`) + chatDelta(`{"reasoning_content":"plan"}`) +
 		chatDelta(`{"content":"Writing"}`) +
 		chatDelta(`{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"write","arguments":"{\"path\":\"a\","}}]}`) +
 		chatDelta(`{"tool_calls":[{"index":0,"function":{"arguments":"\"content\":\"x\"}"}}]}`) +
 		chatFinish + chatUsageChoice("{}") + chatDone
-	second := chatDelta(`{"content":"<thi"}`) + chatDelta(`{"content":"nk>x</think>Done."}`) +
+	final := chatDelta(`{"content":"<thi"}`) + chatDelta(`{"content":"nk>x</think>Done."}`) +
 		chatStop + strings.Replace(chatUsage, "42", "73", 1) + chatDone
+	turns := []struct {
+		messages, wire, want, result string
+		input, reasoning, tags       int
+	}{
+		{user, first, readCall, `{"type":"function_call_output","call_id":"a","output":"x, next 1"}`, 42, 1, 0},
+		{readBack, next, nextCall, `{"type":"function_call_output","call_id":"b","output":"y, end"}`, 42, 1, 0},
+		{nextBack, write, call, `{"type":"function_call_output","call_id":"c","output":"written"}`, 42, 1, 0},
+		{replay, final, answer, "", 73, 0, 2},
+	}
 	var requests atomic.Int32
 	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != "POST" || r.RequestURI != "/v1/chat/completions" || r.Header.Get("Authorization") != "" ||
 			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Accept") != "text/event-stream" {
 			t.Error("unexpected chat request")
 		}
-		messages, wire := user, first
-		if requests.Add(1) == 2 {
-			messages, wire = replay, second
-		}
+		turn := turns[requests.Add(1)-1]
 		data, err := io.ReadAll(r.Body)
 		if err != nil {
 			t.Error(err)
 		}
-		checkChatJSON(t, data, `{"model":"stub","messages":[`+messages+`],"tools":[{"type":"function","function":{`+tool+`}}],"stream":true,"store":false,"stream_options":{"include_usage":true}}`)
+		checkChatJSON(t, data, `{"model":"stub","parallel_tool_calls":false,"messages":[`+turn.messages+`],"tools":[{"type":"function","function":{`+readTool+`}},{"type":"function","function":{`+writeTool+`}}],"stream":true,"store":false,"stream_options":{"include_usage":true}}`)
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, wire)
+		io.WriteString(w, turn.wire)
 	}))
 	client := Chat{New(server.URL, "stub", server.Client().Transport)}
 	var stats []Stats
@@ -78,24 +98,21 @@ func TestChatToolReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	input := []jsontext.Value{jsontext.Value(user)}
-	tools := []jsontext.Value{jsontext.Value(`{"type":"function",` + tool + `}`)}
-	for turn, want := range []string{call, answer} {
+	tools := []jsontext.Value{jsontext.Value(`{"type":"function",` + readTool + `}`), jsontext.Value(`{"type":"function",` + writeTool + `}`)}
+	for turn, tc := range turns {
 		output, err := client.Turn(t.Context(), input, tools)
 		if err != nil || len(output) != 1 {
 			t.Fatalf("turn %d: %s, %v", turn, output, err)
 		}
-		checkChatJSON(t, output[0], want)
-		if turn == 0 {
-			input = append(input, output[0], jsontext.Value(`{"type":"function_call_output","call_id":"c","output":"written"}`))
+		checkChatJSON(t, output[0], tc.want)
+		if tc.result != "" {
+			input = append(input, output[0], jsontext.Value(tc.result))
 		}
 	}
-	if requests.Load() != 2 || len(stats) != 2 {
+	if int(requests.Load()) != len(turns) || len(stats) != len(turns) {
 		t.Fatalf("got %d requests and %d summaries", requests.Load(), len(stats))
 	}
-	for i, want := range []struct {
-		wire                   string
-		input, reasoning, tags int
-	}{{first, 42, 1, 0}, {second, 73, 0, 2}} {
+	for i, want := range turns {
 		s := stats[i]
 		if s.StreamBytes != len(want.wire) || s.RequestBytes == 0 || s.Disconnect ||
 			s.InputTokens != want.input || s.OutputTokens != 17 || s.ReasoningTokens != 8 ||
@@ -143,17 +160,24 @@ func TestReadChatProgress(t *testing.T) {
 func TestChatRejectsInvalidReplay(t *testing.T) {
 	client := Chat{New("http://stub.invalid", "stub", transportFailure{io.EOF})}
 	user := jsontext.Value(`{"role":"user","content":"Write x."}`)
-	call := jsontext.Value(streamCall)
+	call := jsontext.Value(`{"type":"function_call","call_id":"c1","name":"write","arguments":"{}"}`)
+	result := jsontext.Value(`{"type":"function_call_output","call_id":"c1","output":"written"}`)
 	tool := jsontext.Value(`{"type":"function","name":"write"}`)
 	for _, tc := range []struct {
 		name         string
 		input, tools []jsontext.Value
 	}{
+		{"missing prompt", nil, []jsontext.Value{tool}},
+		{"wrong role", []jsontext.Value{call}, []jsontext.Value{tool}},
 		{"missing tool", []jsontext.Value{user}, nil},
+		{"unnamed tool", []jsontext.Value{user}, []jsontext.Value{jsontext.Value(`{"type":"function"}`)}},
 		{"duplicate tool", []jsontext.Value{user}, []jsontext.Value{tool, tool}},
 		{"wrong tool type", []jsontext.Value{user}, []jsontext.Value{jsontext.Value(`{"type":"other"}`)}},
+		{"unavailable tool", []jsontext.Value{user, call, result}, []jsontext.Value{jsontext.Value(`{"type":"function","name":"read"}`)}},
 		{"missing tool result", []jsontext.Value{user, call}, []jsontext.Value{tool}},
 		{"repeated call", []jsontext.Value{user, call, call}, []jsontext.Value{tool}},
+		{"reused call ID", []jsontext.Value{user, call, result, call, result}, []jsontext.Value{tool}},
+		{"missing output", []jsontext.Value{user, call, jsontext.Value(`{"type":"function_call_output","call_id":"c1"}`)}, []jsontext.Value{tool}},
 		{"unrelated result", []jsontext.Value{user, call, jsontext.Value(`{"type":"function_call_output","call_id":"c2","output":"written"}`)}, []jsontext.Value{tool}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

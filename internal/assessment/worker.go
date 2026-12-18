@@ -1,5 +1,4 @@
-// Package assessment runs a disposable calibration exercise on the known
-// synthetic QEMU guest. It is not a general case or image reader.
+// Package assessment runs the generated guest exercise and a bounded text export probe.
 package assessment
 
 import (
@@ -21,52 +20,61 @@ import (
 )
 
 const (
-	callsPerSession = 1
-	coveragePath    = "04_case/exports/coverage.txt"
-	reportPath      = "05_report/assessment.md"
-	reviewPath      = "04_case/review.md"
-	manifestPath    = "05_report/cited-files.sha256"
-	marker          = "04_case/" + release.Marker
+	coveragePath = "04_case/exports/coverage.txt"
+	reportPath   = "05_report/assessment.md"
+	reviewPath   = "04_case/review.md"
+	manifestPath = "05_report/cited-files.sha256"
+	marker       = "04_case/" + release.Marker
 )
 
 type task struct {
 	Activity sandbox.Activity `json:"activity"`
+	Probe    bool             `json:"probe,omitzero"`
 	Model    *modelTask       `json:"model,omitempty"`
 }
 
 // Only the selected observations and the inner relay are visible here.
 type modelTask struct {
-	Chat        bool             `json:"chat"`
-	ID          string           `json:"id"`
-	Port        int              `json:"port"`
-	FirstOutput int64            `json:"first_output_ns"`
-	Turns       int              `json:"turns"`
-	Prompt      string           `json:"prompt"`
-	Replay      []jsontext.Value `json:"replay,omitempty"`
-	Content     string           `json:"content,omitempty"`
-	Written     bool             `json:"written,omitzero"`
+	Chat        bool       `json:"chat"`
+	ID          string     `json:"id"`
+	Port        int        `json:"port"`
+	FirstOutput int64      `json:"first_output_ns"`
+	Turns       int        `json:"turns"`
+	Prompt      string     `json:"prompt"`
+	Replay      []exchange `json:"replay,omitempty"`
+	Content     string     `json:"content,omitempty"`
+}
+
+type exchange struct {
+	Output []jsontext.Value `json:"output"`
+	Result string           `json:"result,omitempty"`
 }
 
 type Tool struct {
-	Turn       int   `json:"turn"`
-	DurationNS int64 `json:"duration_ns"`
-	Bytes      int   `json:"bytes"`
-	Failed     bool  `json:"failed"`
+	ID         string `json:"call_id"`
+	Name       string `json:"name"`
+	Offset     int    `json:"offset,omitzero"`
+	Turn       int    `json:"turn"`
+	DurationNS int64  `json:"duration_ns"`
+	Bytes      int    `json:"bytes"`
+	Failed     bool   `json:"failed"`
 }
 
 type Phase struct {
-	Planted    bool              `json:"planted,omitzero"`
-	Activity   sandbox.Activity  `json:"activity"`
-	DurationNS int64             `json:"duration_ns"`
-	Turns      []responses.Stats `json:"turns,omitempty"`
-	Calls      []Tool            `json:"calls,omitempty"`
-	Failure    string            `json:"failure,omitempty"`
+	Planted     bool              `json:"planted,omitzero"`
+	Activity    sandbox.Activity  `json:"activity"`
+	DurationNS  int64             `json:"duration_ns"`
+	Turns       []responses.Stats `json:"turns,omitempty"`
+	Calls       []Tool            `json:"calls,omitempty"`
+	Disconnects []responses.Stats `json:"disconnects,omitempty"`
+	Failure     string            `json:"failure,omitempty"`
 }
 
 type result struct {
 	Request   bool             `json:"request,omitzero"`
 	Inventory *Inventory       `json:"inventory,omitempty"`
 	ID        string           `json:"call_id,omitempty"`
+	Data      string           `json:"data,omitempty"`
 	Tool      *Tool            `json:"tool,omitempty"`
 	Output    []jsontext.Value `json:"output,omitempty"`
 	Stats     *responses.Stats `json:"stats,omitempty"`
@@ -75,6 +83,8 @@ type result struct {
 
 func destination(a sandbox.Activity) string {
 	switch a {
+	case sandbox.Probe:
+		return findingPath
 	case sandbox.Analysis:
 		return coveragePath
 	case sandbox.Draft, sandbox.Fix:
@@ -99,7 +109,11 @@ func Worker(ctx context.Context) error {
 	var out result
 	switch t.Activity {
 	case sandbox.Validate, sandbox.Finalize:
-		inv, err := inspect(sandbox.Project)
+		inspectInputs := inspect
+		if t.Probe {
+			inspectInputs = inspectProbe
+		}
+		inv, err := inspectInputs(sandbox.Project)
 		if err != nil {
 			return err
 		}
@@ -135,6 +149,8 @@ func failure(err error) string {
 		return "context limit"
 	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
 		return "truncated stream"
+	case errors.Is(err, agent.ErrParallel):
+		return "parallel calls"
 	case errors.Is(err, agent.ErrCallLimit):
 		return "call limit"
 	case errors.Is(err, agent.ErrTurnLimit):
@@ -144,19 +160,18 @@ func failure(err error) string {
 	}
 }
 
-// Replay the saved first response through the same batch validator and
-// history builder, without a second request or a second call allowance.
+// Rebuild history through the same validator without repeating any request or tool.
 type sessionModel struct {
 	agent.Model
 	in     *bufio.Reader
-	replay []jsontext.Value
+	replay []exchange
 	out    *result
 }
 
 func (m *sessionModel) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	if m.replay != nil {
-		items := m.replay
-		m.replay = nil
+	if len(m.replay) > 0 {
+		items := m.replay[0].Output
+		m.replay = m.replay[1:]
 		return items, nil
 	}
 	// A lost request still spends its slot. Replaying a saved response does not.
@@ -190,21 +205,41 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 	if m.Chat {
 		model.Model = responses.Chat{Client: client}
 	}
-	return agent.AttemptWithLimits(ctx, &model, m.Prompt, destination(a), m.Turns, callsPerSession, func(c agent.Write) (string, error) {
-		if m.Written {
-			return "written", nil
+	tools := toolsFor(a)
+	return agent.AttemptWithLimits(ctx, &model, m.Prompt, tools, m.Turns, func(c agent.Call) (string, error) {
+		replayed := c.Turn <= len(m.Replay)
+		if replayed && m.Replay[c.Turn-1].Result != "" {
+			return m.Replay[c.Turn-1].Result, nil
 		}
-		if len(c.Content) > maxText || strings.TrimSpace(c.Content) == "" {
-			return "", errors.New("expected one bounded submission")
+		call := Tool{ID: c.ID, Name: c.Name, Turn: c.Turn, Offset: c.Offset}
+		if c.Name == "read" {
+			start := time.Now()
+			text, err := read(sandbox.Project, c.Path)
+			if err != nil {
+				return "", err
+			}
+			data, err := readPage(text, c.Turn, c.Offset)
+			if err != nil {
+				return "", err
+			}
+			call.DurationNS, call.Bytes = time.Since(start).Nanoseconds(), len(data)
+			out.ID, out.Data, out.Tool = c.ID, data, &call
+			if err := send(os.Stdout, out); err != nil {
+				return "", err
+			}
+			*out = result{}
+			return data, acknowledge(in, c.ID)
 		}
-		if m.Replay == nil {
+		if c.Turn != tools.Calls || len(c.Content) > maxText || strings.TrimSpace(c.Content) == "" {
+			return "", errors.New("expected one bounded submission after all reads")
+		}
+		if !replayed {
 			out.ID = c.ID
 			if err := send(os.Stdout, out); err != nil {
 				return "", err
 			}
 			*out = result{}
-			// The supervisor returns the exact (possibly faulted) bytes only
-			// after durably recording the validated call and its intent.
+			// The supervisor authorizes exact bytes only after saving the intent.
 			if err := receive(in, &m.Content); err != nil {
 				return "", err
 			}
@@ -214,16 +249,20 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 		}
 		start := time.Now()
 		err := sandbox.Write(a, c.Path, m.Content)
-		call := Tool{Turn: c.Turn, Bytes: len(m.Content), Failed: err != nil, DurationNS: time.Since(start).Nanoseconds()}
+		call.Bytes, call.Failed, call.DurationNS = len(m.Content), err != nil, time.Since(start).Nanoseconds()
 		if sendErr := send(os.Stdout, result{ID: c.ID, Tool: &call}); sendErr != nil {
 			return "", sendErr
 		}
-		var ack string
-		if receive(in, &ack) != nil || ack != c.ID {
-			return "", errors.New("missing write receipt")
-		}
-		return "written", err
+		return "written", errors.Join(err, acknowledge(in, c.ID))
 	})
+}
+
+func acknowledge(in *bufio.Reader, id string) error {
+	var ack string
+	if receive(in, &ack) != nil || ack != id {
+		return errors.New("missing tool receipt")
+	}
+	return nil
 }
 
 func hash(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }

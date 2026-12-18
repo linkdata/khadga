@@ -109,7 +109,7 @@ func Worker(ctx context.Context) error {
 	defer closeRelay()
 	client := responses.NewWithFirstOutput(url, t.Model.ID, nil, time.Duration(t.Model.FirstOutputNS))
 	var writeErr error
-	err = agent.AttemptWithLimits(ctx, client, t.Prompt, outputPath, t.Model.Turns, limits.Calls, func(call agent.Write) (string, error) {
+	err = agent.AttemptWithLimits(ctx, client, t.Prompt, agent.Tools{Output: outputPath, Calls: limits.Calls}, t.Model.Turns, func(call agent.Call) (string, error) {
 		intent := event{Type: "intent", ID: call.ID, Turn: call.Turn, Digest: digest([]byte(call.Content))}
 		if err := send(os.Stdout, intent); err != nil {
 			return "", err

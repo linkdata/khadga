@@ -3,13 +3,20 @@ package agent
 import (
 	"context"
 	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/linkdata/khadga/internal/responses"
 )
 
 type scripted func() []jsontext.Value
@@ -25,7 +32,11 @@ const (
 )
 
 func call(id, arguments string) jsontext.Value {
-	return jsontext.Value(fmt.Sprintf(`{"type":"function_call","name":"write","call_id":%q,"arguments":%q}`, id, arguments))
+	return toolCall("write", id, arguments)
+}
+
+func toolCall(name, id, arguments string) jsontext.Value {
+	return jsontext.Value(fmt.Sprintf(`{"type":"function_call","name":%q,"call_id":%q,"arguments":%q}`, name, id, arguments))
 }
 
 func TestRejectWholeBatch(t *testing.T) {
@@ -48,7 +59,7 @@ func TestRejectWholeBatch(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := scripted(func() []jsontext.Value { return []jsontext.Value{call("one", args), bad} })
-			err := Attempt(t.Context(), model, "test", path, func(Write) (string, error) {
+			err := Attempt(t.Context(), model, "test", path, func(Call) (string, error) {
 				t.Fatal("executed part of invalid batch")
 				return "", nil
 			})
@@ -69,7 +80,7 @@ func TestCallIDsAcrossTurns(t *testing.T) {
 		return []jsontext.Value{call("three", args), call("one", args)}
 	})
 	var ids []string
-	err := Attempt(t.Context(), model, "test", path, func(c Write) (string, error) {
+	err := Attempt(t.Context(), model, "test", path, func(c Call) (string, error) {
 		ids = append(ids, c.ID)
 		return "ok", nil
 	})
@@ -81,7 +92,7 @@ func TestCallIDsAcrossTurns(t *testing.T) {
 func TestCallIDBytes(t *testing.T) {
 	for _, size := range []int{255, 256, 257} {
 		id := strings.Repeat("ø", 127) + strings.Repeat("x", size-254)
-		calls, err := ValidateBatch([]jsontext.Value{call(id, args)}, path, make(map[string]bool), 1)
+		calls, err := ValidateBatch([]jsontext.Value{call(id, args)}, Tools{Output: path, Calls: 1}, make(map[string]bool))
 		if size > 256 {
 			if err == nil || len(calls) != 0 {
 				t.Fatal("oversized call ID accepted")
@@ -122,7 +133,7 @@ func TestAttemptLimits(t *testing.T) {
 				}
 				return calls
 			})
-			err := Attempt(t.Context(), model, "test", path, func(c Write) (string, error) {
+			err := Attempt(t.Context(), model, "test", path, func(c Call) (string, error) {
 				executed++
 				if c.Turn != turns || c.ID != fmt.Sprint(executed) {
 					t.Fatalf("turn %d call %d: %+v", turns, executed, c)
@@ -145,8 +156,8 @@ func TestAttemptWithLimits(t *testing.T) {
 		}
 		return []jsontext.Value{jsontext.Value(answer)}
 	})
-	write := func(Write) (string, error) { return "ok", nil }
-	if err := AttemptWithLimits(t.Context(), model, "test", path, 1, 1, write); !errors.Is(err, ErrTurnLimit) || turns != 1 {
+	write := func(Call) (string, error) { return "ok", nil }
+	if err := AttemptWithLimits(t.Context(), model, "test", Tools{Output: path, Calls: 1}, 1, write); !errors.Is(err, ErrTurnLimit) || turns != 1 {
 		t.Fatalf("one-turn budget: got %d turns, %v", turns, err)
 	}
 	turns = 0
@@ -164,7 +175,7 @@ func TestRetryResetsAttemptLimits(t *testing.T) {
 	})
 	for range 2 {
 		turn, executed = 0, 0
-		err := Attempt(t.Context(), model, "test", path, func(c Write) (string, error) {
+		err := Attempt(t.Context(), model, "test", path, func(c Call) (string, error) {
 			executed++
 			return c.ID, nil
 		})
@@ -182,7 +193,7 @@ func TestDeadlineDuringThirdIdenticalCall(t *testing.T) {
 			return []jsontext.Value{call("one", args), call("two", args), call("three", args), call("four", args)}
 		})
 		var executed int
-		err := Attempt(ctx, model, "test", path, func(Write) (string, error) {
+		err := Attempt(ctx, model, "test", path, func(Call) (string, error) {
 			executed++
 			if executed == 3 {
 				<-ctx.Done()
@@ -226,7 +237,7 @@ func TestNoProgress(t *testing.T) {
 				return batch
 			})
 			var executed int
-			err := Attempt(t.Context(), model, "test", path, func(Write) (string, error) {
+			err := Attempt(t.Context(), model, "test", path, func(Call) (string, error) {
 				executed++
 				if executed == 3 {
 					return tc.thirdResult, nil
@@ -242,11 +253,152 @@ func TestNoProgress(t *testing.T) {
 
 func TestSingleSubmissionLimit(t *testing.T) {
 	model := scripted(func() []jsontext.Value { return []jsontext.Value{call("one", args), call("two", args)} })
-	err := AttemptWithLimits(t.Context(), model, "test", path, 2, 1, func(Write) (string, error) {
+	err := AttemptWithLimits(t.Context(), model, "test", Tools{Output: path, Calls: 1}, 2, func(Call) (string, error) {
 		t.Fatal("executed part of a two-write submission")
 		return "", nil
 	})
 	if !errors.Is(err, ErrCallLimit) {
 		t.Fatalf("expected call limit, got %v", err)
+	}
+}
+
+func TestReadScope(t *testing.T) {
+	const read = `{"path":"source","offset":0}`
+	tools := Tools{Output: path, Source: "source", Calls: 3}
+	for _, bad := range []string{
+		`{}`, `{"path":"source"}`, `{"path":"../source","offset":0}`,
+		`{"path":"source","offset":-1}`, `{"path":"source","offset":null}`,
+		`{"path":"source","offset":"0"}`, `{"path":"source","offset":0.5}`,
+		`{"path":"source","offset":9223372036854775808}`, `{"offset":4,` + read[1:],
+		`{"content":null,` + read[1:], read + " {}", args,
+	} {
+		if _, err := ValidateBatch([]jsontext.Value{toolCall("read", "a", bad)}, tools, make(map[string]bool)); err == nil {
+			t.Errorf("accepted read %s", bad)
+		}
+	}
+	first := toolCall("read", "a", read)
+	if _, err := ValidateBatch([]jsontext.Value{first}, Tools{Output: path, Calls: 1}, make(map[string]bool)); err == nil {
+		t.Fatal("enabled read on a write-only task")
+	}
+	if _, err := ValidateBatch([]jsontext.Value{call("b", `{"offset":null,`+args[1:])}, tools, make(map[string]bool)); err == nil {
+		t.Fatal("accepted read argument on write")
+	}
+	batch := scripted(func() []jsontext.Value { return []jsontext.Value{first, call("b", args)} })
+	if err := AttemptWithLimits(t.Context(), batch, "test", tools, 4, func(Call) (string, error) {
+		t.Fatal("dispatched part of a parallel read and write")
+		return "", nil
+	}); !errors.Is(err, ErrParallel) {
+		t.Fatalf("parallel calls: %v", err)
+	}
+}
+
+func TestReadProgress(t *testing.T) {
+	// Consecutive ranges may legitimately return identical content.
+	turn := 0
+	model := scripted(func() []jsontext.Value {
+		turn++
+		if turn == 4 {
+			return []jsontext.Value{jsontext.Value(answer)}
+		}
+		arguments := fmt.Sprintf(`{"path":"source","offset":%d}`, turn-1)
+		return []jsontext.Value{toolCall("read", fmt.Sprint(turn), arguments)}
+	})
+	tools := Tools{Output: path, Source: "source", Calls: 3}
+	err := AttemptWithLimits(t.Context(), model, "test", tools, 4, func(Call) (string, error) { return "same", nil })
+	if err != nil || turn != 4 {
+		t.Fatalf("read offset did not count as progress: turn %d, %v", turn, err)
+	}
+}
+
+func TestResponsesReadThenWrite(t *testing.T) {
+	steps := []struct {
+		call         Call
+		args, result string
+	}{
+		{Call{Turn: 1, ID: "a", Name: "read", Path: "source"}, `{"path":"source","offset":0}`, "first, next offset 5"},
+		{Call{Turn: 2, ID: "b", Name: "read", Path: "source", Offset: 5}, `{"path":"source","offset":5}`, "second"},
+		{Call{Turn: 3, ID: "c", Name: "write", Path: path, Content: "ok"}, args, "written"},
+	}
+	for _, tc := range []struct {
+		name                  string
+		requests, dispatched  int
+		duplicate, disconnect bool
+	}{
+		{"complete", 4, 3, false, false},
+		{"duplicate ID", 3, 2, true, false},
+		{"disconnect before write", 3, 2, false, true},
+		{"disconnect after write", 4, 3, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				turn := int(requests.Add(1)) - 1
+				var req struct {
+					Parallel *bool            `json:"parallel_tool_calls"`
+					Input    []jsontext.Value `json:"input"`
+					Tools    []struct {
+						Name string `json:"name"`
+					} `json:"tools"`
+				}
+				if err := json.UnmarshalRead(r.Body, &req); err != nil || r.URL.Path != "/v1/responses" ||
+					turn >= tc.requests || req.Parallel == nil || *req.Parallel || len(req.Tools) != 2 || req.Tools[0].Name != "write" || req.Tools[1].Name != "read" ||
+					len(req.Input) != 1+3*turn {
+					t.Errorf("unexpected request %d: %+v, %v", turn, req, err)
+					return
+				}
+				const reasoning = `{"type":"reasoning","encrypted_content":"opaque-%d"}`
+				for i, step := range steps[:turn] {
+					history := req.Input[1+3*i:]
+					var got map[string]string
+					if string(history[0]) != fmt.Sprintf(reasoning, i) ||
+						string(history[1]) != string(toolCall(step.call.Name, step.call.ID, step.args)) ||
+						json.Unmarshal(history[2], &got) != nil || got["type"] != "function_call_output" ||
+						got["call_id"] != step.call.ID || got["output"] != step.result {
+						t.Errorf("wrong replay for step %d: %s", i, history)
+					}
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				output := answer
+				if turn < len(steps) {
+					step := steps[turn]
+					if tc.duplicate && turn == 2 {
+						step.call.ID = steps[0].call.ID
+					}
+					for _, part := range []string{step.args[:4], step.args[4:]} {
+						fmt.Fprintf(w, `data: {"type":"response.function_call_arguments.delta","output_index":1,"delta":%q}`+"\n\n", part)
+					}
+					output = fmt.Sprintf(reasoning, turn) + "," + string(toolCall(step.call.Name, step.call.ID, step.args))
+				}
+				if tc.disconnect && turn+1 == tc.requests {
+					return
+				}
+				fmt.Fprintf(w, `data: {"type":"response.completed","response":{"status":"completed","output":[%s]}}`+"\n\n", output)
+			}))
+			model := responses.New(server.URL, "stub", server.Client().Transport)
+			tools := Tools{Output: path, Source: "source", Calls: 3}
+			dispatched := 0
+			err := AttemptWithLimits(t.Context(), model, "test", tools, 4, func(c Call) (string, error) {
+				if dispatched >= tc.dispatched || c != steps[dispatched].call {
+					t.Fatalf("unexpected call %+v", c)
+				}
+				dispatched++
+				return steps[dispatched-1].result, nil
+			})
+			if int(requests.Load()) != tc.requests || dispatched != tc.dispatched {
+				t.Fatalf("got %d requests, %d calls, %v", requests.Load(), dispatched, err)
+			}
+			switch {
+			case tc.duplicate:
+				if err == nil || !strings.Contains(err.Error(), "duplicate") {
+					t.Fatalf("expected duplicate ID, got %v", err)
+				}
+			case tc.disconnect:
+				if !errors.Is(err, io.EOF) {
+					t.Fatalf("expected disconnect, got %v", err)
+				}
+			case err != nil:
+				t.Fatal(err)
+			}
+		})
 	}
 }

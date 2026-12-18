@@ -22,6 +22,7 @@ var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel l
 // a worker exits. Only the known log contents and marker names enter Sources.
 type Inventory struct {
 	Sources      string `json:"sources"`
+	ExportSHA256 string `json:"export_sha256,omitempty"`
 	DiskSHA256   string `json:"disk_sha256"`
 	MemorySHA256 string `json:"memory_sha256"`
 	SerialSHA256 string `json:"serial_sha256"`

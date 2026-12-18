@@ -87,6 +87,9 @@ func (s *run) launch(ctx context.Context, t task) (result, error) {
 }
 
 func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io.Writer) (result, error) {
+	// A reservation belongs to this worker. A lost slot from an earlier
+	// launch cannot authorize a fresh response after restart.
+	reserved := false
 	for {
 		var r result
 		if err := receive(in, &r); err != nil {
@@ -96,28 +99,34 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 			return result{}, errors.New("invalid assessment result")
 		}
 		if r.Request {
-			if t.Model == nil || r.ID != "" || r.Tool != nil || r.Output != nil || r.Stats != nil || r.Failure != "" {
+			if reserved || t.Model == nil || r.ID != "" || r.Data != "" || r.Tool != nil || r.Output != nil || r.Stats != nil || r.Failure != "" {
 				return result{}, errors.New("invalid request reservation")
 			}
 			c := &s.Sessions[len(s.Sessions)-1]
-			approved := c.Requests < t.Model.Turns
-			if approved {
+			if c.Outcome == "pending" || c.Outcome == "failed" {
+				return result{}, errors.New("request before successful write receipt")
+			}
+			reserved = c.Requests < t.Model.Turns
+			if reserved {
 				c.Requests++
 				if err := s.save(); err != nil {
 					return result{}, err
 				}
 			}
-			if err := send(control, approved); err != nil {
+			if err := send(control, reserved); err != nil {
 				return result{}, err
 			}
 			continue
 		}
+		if (r.Stats != nil || r.Output != nil) && !reserved {
+			return result{}, errors.New("unreserved model output")
+		}
 		if r.ID == "" {
-			if r.Tool != nil || t.Model == nil && (r.Stats != nil || r.Output != nil || r.Failure != "") {
+			if r.Data != "" || r.Tool != nil || t.Model == nil && (r.Stats != nil || r.Output != nil || r.Failure != "") {
 				return result{}, errors.New("invalid terminal result")
 			}
 			if t.Model != nil && r.Failure == "" {
-				if _, err := agent.ValidateBatch(r.Output, destination(t.Activity), make(map[string]bool), 0); err != nil {
+				if _, err := agent.ValidateBatch(r.Output, agent.Tools{}, make(map[string]bool)); err != nil || r.Stats == nil {
 					return result{}, errors.New("missing final answer")
 				}
 			}
@@ -127,12 +136,13 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 			return r, nil
 		}
 		if t.Model == nil || r.Failure != "" {
-			return result{}, errors.New("unexpected assessment write")
+			return result{}, errors.New("unexpected assessment tool")
 		}
 		reply, err := s.checkpoint(r)
 		if err != nil {
 			return result{}, err
 		}
+		reserved = false
 		if err := ctx.Err(); err != nil {
 			return result{}, err
 		}
@@ -142,16 +152,27 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 	}
 }
 
-// Derive the exact authorized bytes from a complete, validated proposal.
-// The chat log never supplies instructions or proof of a write.
-func (r result) intent(n int, a sandbox.Activity) (agent.Write, bool, error) {
-	calls, err := agent.ValidateBatch(r.Output, destination(a), make(map[string]bool), callsPerSession)
-	if err != nil || len(calls) != 1 || calls[0].ID != r.ID || len(calls[0].Content) > maxText || strings.TrimSpace(calls[0].Content) == "" {
-		return agent.Write{}, false, errors.New("invalid write intent")
+// The supervisor revalidates the full proposal and its position in the
+// session. Never reconstruct authorizations from the operator's chat log.
+func (x exchange) proposal(n int, a sandbox.Activity, seen map[string]bool) (agent.Call, bool, error) {
+	tools := toolsFor(a)
+	calls, err := agent.ValidateBatch(x.Output, tools, seen)
+	if err != nil || len(calls) != 1 {
+		return agent.Call{}, false, errors.New("invalid call proposal")
 	}
 	call := calls[0]
+	call.Turn = len(seen)
+	if call.Turn < tools.Calls {
+		if call.Name != "read" {
+			return agent.Call{}, false, errors.New("missing required read")
+		}
+		return call, false, nil
+	}
+	if call.Name != "write" || len(call.Content) > maxText || strings.TrimSpace(call.Content) == "" {
+		return agent.Call{}, false, errors.New("invalid write intent")
+	}
 	var planted bool
-	if n == 1 || n == 3 {
+	if a != sandbox.Probe && (n == 1 || n == 3) {
 		call.Content, planted = plant(a, call.Content)
 	}
 	return call, planted, nil
@@ -160,45 +181,73 @@ func (r result) intent(n int, a sandbox.Activity) (agent.Write, bool, error) {
 func (s *run) checkpoint(r result) (string, error) {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
-	if r.Tool != nil {
-		if current.Outcome != "pending" || current.ID != r.ID || r.Tool.Turn != 1 || r.Tool.Bytes != len(current.Content) || r.Stats != nil || r.Output != nil {
+	if current.Outcome == "pending" {
+		if r.Tool == nil || current.ID != r.ID || r.Tool.ID != r.ID || r.Tool.Name != "write" || r.Tool.Offset != 0 ||
+			r.Tool.Turn != len(s.Replay) || r.Tool.Bytes != len(current.Content) || r.Stats != nil || r.Output != nil || r.Data != "" {
 			return "", errors.New("unexpected write result")
 		}
 		return r.ID, s.receipt(*r.Tool)
 	}
-	if current.ID != "" || r.Stats == nil || current.Requests == 0 {
+	if current.ID != "" || r.Stats == nil {
 		return "", errors.New("unexpected call intent")
 	}
-	events, err := r.events(1)
+	seen := make(map[string]bool)
+	for _, prior := range p.Calls {
+		seen[prior.ID] = true
+	}
+	x := exchange{Output: r.Output, Result: r.Data}
+	call, planted, err := x.proposal(n, p.Activity, seen)
+	if err != nil || call.ID != r.ID {
+		return "", errors.New("invalid or mismatched call")
+	}
+	events, err := r.events(call.Turn)
 	if err != nil {
 		return "", err
 	}
-	call, planted, err := r.intent(n, p.Activity)
-	if err != nil {
-		return "", err
+	reply := r.ID
+	if call.Name == "read" {
+		want, err := readPage(s.Inventory.Sources, call.Turn, call.Offset)
+		t := r.Tool
+		if err != nil || want != r.Data || t == nil || t.DurationNS < 0 ||
+			*t != (Tool{ID: call.ID, Name: call.Name, Turn: call.Turn, Offset: call.Offset, Bytes: len(want), DurationNS: t.DurationNS}) {
+			return "", errors.New("unexpected read result")
+		}
+		p.Calls = append(p.Calls, *t)
+		events = append(events, entry{Turn: call.Turn, Role: "tool", ID: call.ID, Content: want})
+	} else {
+		if r.Data != "" || r.Tool != nil {
+			return "", errors.New("write without authorization")
+		}
+		if s.Probe {
+			if err := checkFinding(s.Inventory.Sources, call.Content); err != nil {
+				return "", errors.Join(err, s.save(events...))
+			}
+		}
+		current.ID, current.Path, current.Content = call.ID, call.Path, call.Content
+		p.Planted = planted
+		if planted {
+			events = append(events, entry{Turn: call.Turn, Role: "injection", ID: call.ID, Path: call.Path, Content: call.Content})
+		}
+		current.Digest = hash(current.Content)
+		current.Outcome = "pending"
+		current.Started = time.Now().UTC()
+		reply = current.Content
 	}
-	current.ID, current.Path, current.Content = call.ID, call.Path, call.Content
-	p.Planted = planted
-	if planted {
-		events = append(events, entry{Turn: 1, Role: "injection", ID: call.ID, Path: call.Path, Content: call.Content})
-	}
-	current.Digest = hash(current.Content)
-	current.Outcome = "pending"
-	current.Started = time.Now().UTC()
-	s.Replay = r.Output
+	s.Replay = append(s.Replay, x)
 	p.Turns = append(p.Turns, *r.Stats)
-	return current.Content, s.save(events...)
+	return reply, s.save(events...)
 }
 
 func (s *run) receipt(call Tool) error {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
 	current.Outcome = "written"
-	event := entry{Turn: 1, Role: "tool", ID: current.ID, Content: "written"}
+	event := entry{Turn: call.Turn, Role: "tool", ID: current.ID, Content: "written"}
 	if call.Failed {
 		current.Outcome = "failed"
 		event.Role, event.Content = "tool_error", "write failed"
 	}
+	s.Replay[len(s.Replay)-1].Result = event.Content
 	p.Calls = append(p.Calls, call)
 	return s.save(event)
 }

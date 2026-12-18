@@ -73,10 +73,14 @@ func relayTransport(dial func(context.Context, string, string) (net.Conn, error)
 }
 
 func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	return c.post(ctx, "/v1/responses", map[string]any{
+	request := map[string]any{
 		"model": c.model, "input": input, "tools": tools,
 		"stream": true, "store": false,
-	}, readMeasuredStream)
+	}
+	if len(tools) > 1 {
+		request["parallel_tool_calls"] = false
+	}
+	return c.post(ctx, "/v1/responses", request, readMeasuredStream)
 }
 
 type streamReader func(io.Reader, func(), *Stats) ([]jsontext.Value, error)

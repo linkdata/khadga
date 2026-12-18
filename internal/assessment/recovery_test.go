@@ -33,6 +33,8 @@ func TestRejectInvalidAssessmentEvents(t *testing.T) {
 		`{"call_id":"c","stats":{},"output":[]}`,
 		`{"call_id":"c","tool":{"turn":1,"bytes":42}}`,
 		`{"output":[{"type":"reasoning"}]}`,
+		`{"output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Done"}]}],"stats":{}}`,
+		`{"stats":{"disconnect":true},"failure":"lost"}`,
 		"{\"failure\":\"invalid\"}\n{}",
 	} {
 		if _, err := s.exchange(t.Context(), task, bufio.NewReader(strings.NewReader(line+"\n")), io.Discard); err == nil {

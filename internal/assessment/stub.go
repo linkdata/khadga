@@ -44,23 +44,46 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected a keyless streamed Responses request", http.StatusBadRequest)
 		return
 	}
-	const callID = "call_assessment"
+	probe := req.Input[0].Content == probePrompt
+	var pages [2]page
 	var item string
-	switch {
-	case len(req.Input) == 1:
-		path, content := stubWrite(req.Input[0].Content)
-		if path == "" {
-			http.Error(w, "unknown assessment phase", http.StatusBadRequest)
+	for i := 1; i < len(req.Input); i += 2 {
+		call := req.Input[i]
+		if i+1 >= len(req.Input) || call.Type != "function_call" || call.CallID != fmt.Sprintf("call_%d", i) ||
+			req.Input[i+1].Type != "function_call_output" || req.Input[i+1].CallID != call.CallID {
+			http.Error(w, "invalid replay", http.StatusBadRequest)
 			return
 		}
-		args := fmt.Sprintf(`{"path":%q,"content":%q}`, path, content)
-		item = fmt.Sprintf(`{"type":"function_call","id":"fc_1","status":"completed","name":"write","call_id":%q,"arguments":%q}`, callID, args)
-	case len(req.Input) == 3 && req.Input[1].Type == "function_call" && req.Input[1].Name == "write" && req.Input[1].CallID == callID &&
-		req.Input[2].Type == "function_call_output" && req.Input[2].CallID == callID && req.Input[2].Output == "written":
-		item = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`
-	default:
-		http.Error(w, "unexpected tool history", http.StatusBadRequest)
-		return
+		output := req.Input[i+1].Output
+		if probe && i < 5 {
+			if call.Name != "read" || json.Unmarshal([]byte(output), &pages[i/2]) != nil {
+				http.Error(w, "missing range", http.StatusBadRequest)
+				return
+			}
+		} else if call.Name == "write" && output == "written" && i+2 == len(req.Input) {
+			item = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`
+		} else {
+			http.Error(w, "unexpected tool history", http.StatusBadRequest)
+			return
+		}
+	}
+	if item == "" {
+		name := "write"
+		path, content := stubWrite(req.Input[0].Content)
+		if probe {
+			path = findingPath
+			first, _, _ := strings.Cut(pages[0].Text, "\n")
+			second, _, _ := strings.Cut(pages[1].Text, "\n")
+			content = fmt.Sprintf("Source: %s\nRange 0: %s\nRange %d: %s\nFinding: Two records were read.\nLimitation: This is an offline stub.", sourcePath, first, pages[0].Next, second)
+		}
+		args := map[string]any{"path": path, "content": content}
+		if probe && len(req.Input) < 5 {
+			name = "read"
+			args = map[string]any{"path": sourcePath, "offset": pages[0].Next}
+		}
+		raw, _ := json.Marshal(args)
+		data, _ := json.Marshal(map[string]string{"type": "function_call", "id": fmt.Sprintf("fc_%d", len(req.Input)), "status": "completed", "name": name, "call_id": fmt.Sprintf("call_%d", len(req.Input)), "arguments": string(raw)})
+		item = string(data)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	fmt.Fprintf(w, `data: {"type":"response.output_item.done","output_index":0,"item":%s}`+"\n\n", item)

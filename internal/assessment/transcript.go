@@ -70,12 +70,16 @@ func (r result) events(turn int) ([]entry, error) {
 			var args struct {
 				Path    string `json:"path"`
 				Content string `json:"content"`
+				Offset  *int   `json:"offset"`
 			}
 			e := entry{Turn: turn, Role: "call", ID: item.ID, Name: item.Name}
-			if json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
+			if r.Failure != "" || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
 				e.Role, e.Content = "invalid_call", item.Arguments
 			} else {
 				e.Path, e.Content = args.Path, args.Content
+				if args.Offset != nil {
+					e.Content = fmt.Sprintf("offset %d", *args.Offset)
+				}
 			}
 			entries = append(entries, e)
 		}

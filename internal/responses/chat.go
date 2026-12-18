@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// Chat is a deliberately narrow adapter for the assessment's single write
-// and its acknowledgement. No automatic fallback or retry across protocols.
+// Chat replays one call and its result per tool turn.
 type Chat struct{ *Client }
 
 // ChatError describes a rejected exchange without retaining model content.
@@ -28,35 +27,51 @@ type chatCall struct {
 }
 
 func (c Chat) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	if len(tools) != 1 || (len(input) != 1 && len(input) != 3) {
-		return nil, ChatError("expected one chat tool and a single exchange")
+	var user map[string]string
+	if len(tools) == 0 || len(input)%2 == 0 || json.Unmarshal(input[0], &user) != nil ||
+		len(user) != 2 || user["role"] != "user" || user["content"] == "" {
+		return nil, ChatError("invalid chat history or missing tools")
+	}
+	var functions []any
+	names := make(map[string]bool)
+	for _, raw := range tools {
+		var tool map[string]jsontext.Value
+		var name string
+		if json.Unmarshal(raw, &tool) != nil || string(tool["type"]) != `"function"` ||
+			json.Unmarshal(tool["name"], &name) != nil || strings.TrimSpace(name) == "" || names[name] {
+			return nil, ChatError("invalid chat tool")
+		}
+		names[name] = true
+		delete(tool, "type")
+		functions = append(functions, map[string]any{"type": "function", "function": tool})
 	}
 	messages := []any{input[0]}
-	if len(input) == 3 {
+	seen := make(map[string]bool)
+	for i := 1; i < len(input); i += 2 {
 		var call chatCall
 		var result struct {
-			Type   string `json:"type"`
-			ID     string `json:"call_id"`
-			Output string `json:"output"`
+			Type   string  `json:"type"`
+			ID     string  `json:"call_id"`
+			Output *string `json:"output"`
 		}
-		if json.Unmarshal(input[1], &call) != nil || json.Unmarshal(input[2], &result) != nil || call.Type != "function_call" || result.Type != "function_call_output" || call.ID == "" || call.ID != result.ID {
+		if json.Unmarshal(input[i], &call, json.RejectUnknownMembers(true)) != nil ||
+			json.Unmarshal(input[i+1], &result, json.RejectUnknownMembers(true)) != nil ||
+			call.Type != "function_call" || !names[call.Name] || call.Arguments == "" ||
+			strings.TrimSpace(call.ID) == "" || seen[call.ID] || call.ID != result.ID ||
+			result.Type != "function_call_output" || result.Output == nil {
 			return nil, ChatError("invalid chat tool replay")
 		}
+		seen[call.ID] = true
 		assistant := map[string]any{"role": "assistant", "content": call.Text, "tool_calls": []any{map[string]any{
 			"id": call.ID, "type": "function", "function": map[string]string{"name": call.Name, "arguments": call.Arguments},
 		}}}
 		if call.Reasoning != "" {
 			assistant["reasoning_content"] = call.Reasoning
 		}
-		messages = append(messages, assistant, map[string]string{"role": "tool", "tool_call_id": call.ID, "content": result.Output})
+		messages = append(messages, assistant, map[string]string{"role": "tool", "tool_call_id": call.ID, "content": *result.Output})
 	}
-	var tool map[string]jsontext.Value
-	if json.Unmarshal(tools[0], &tool) != nil || string(tool["type"]) != `"function"` {
-		return nil, ChatError("invalid chat tool")
-	}
-	delete(tool, "type")
 	return c.post(ctx, "/v1/chat/completions", map[string]any{
-		"model": c.model, "messages": messages, "tools": []any{map[string]any{"type": "function", "function": tool}},
+		"model": c.model, "messages": messages, "tools": functions, "parallel_tool_calls": false,
 		"stream": true, "stream_options": map[string]bool{"include_usage": true}, "store": false,
 	}, readChat)
 }

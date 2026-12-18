@@ -1,7 +1,6 @@
 package assessment
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -32,18 +31,18 @@ type session struct {
 }
 
 type record struct {
-	Version       int              `json:"version"`
-	Revision      string           `json:"revision"`
-	Inventory     Inventory        `json:"inventory"`
-	CaseDeadline  time.Time        `json:"case_deadline"`
-	FinalDeadline time.Time        `json:"final_deadline,omitzero"`
-	Sessions      []session        `json:"sessions"`
-	Stage         string           `json:"stage,omitempty"`
-	Date          string           `json:"release_date,omitempty"`
-	Stopped       bool             `json:"stopped,omitzero"`
-	Replay        []jsontext.Value `json:"replay,omitempty"`
-	Sequence      int              `json:"sequence"`
-	Events        []entry          `json:"events,omitempty"`
+	Version       int        `json:"version"`
+	Revision      string     `json:"revision"`
+	Inventory     Inventory  `json:"inventory"`
+	CaseDeadline  time.Time  `json:"case_deadline"`
+	FinalDeadline time.Time  `json:"final_deadline,omitzero"`
+	Sessions      []session  `json:"sessions"`
+	Stage         string     `json:"stage,omitempty"`
+	Date          string     `json:"release_date,omitempty"`
+	Stopped       bool       `json:"stopped,omitzero"`
+	Replay        []exchange `json:"replay,omitempty"`
+	Sequence      int        `json:"sequence"`
+	Events        []entry    `json:"events,omitempty"`
 	Metrics       `json:"metrics"`
 }
 
@@ -61,6 +60,9 @@ func (s *run) lock(resume bool) error {
 	}
 	s.Revision = hash(fmt.Sprintf("%s:%d:%d", s.Revision, stat.Dev, stat.Ino))
 	if !resume {
+		if s.Probe {
+			s.probeBudget()
+		}
 		if _, err := s.root.Readdirnames(1); err != io.EOF {
 			return errors.New("expected an empty assessment directory")
 		}
@@ -71,7 +73,13 @@ func (s *run) lock(resume bool) error {
 		return err
 	}
 	var saved record
-	if json.Unmarshal(data, &saved, json.RejectUnknownMembers(true)) != nil || saved.Version != 1 || saved.Revision != s.Revision ||
+	if json.Unmarshal(data, &saved, json.RejectUnknownMembers(true)) != nil {
+		return errors.New("invalid assessment record")
+	}
+	if saved.Metrics.Probe {
+		s.probeBudget()
+	}
+	if saved.Version != 1 || saved.Revision != s.Revision ||
 		!maps.Equal(saved.Metrics.Limits, s.Limits) || saved.Metrics.Chat != s.Chat || saved.Metrics.Gateway != s.Gateway || !saved.valid() {
 		return errors.New("invalid assessment record or changed settings")
 	}
@@ -79,16 +87,31 @@ func (s *run) lock(resume bool) error {
 	return nil
 }
 
+func (s *run) probeBudget() {
+	s.model.Turns = min(s.model.Turns, probeTurns)
+	s.Limits["turns"], s.Limits["calls"] = s.model.Turns, probeCalls
+	s.Limits["attempts"], s.Limits["reviews"] = 1, 0
+}
+
 func (r record) valid() bool {
 	n := len(r.Sessions)
-	order := [...]sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
+	order := []sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
 	m := r.Metrics
+	if m.Probe {
+		order = []sandbox.Activity{sandbox.Probe}
+		if r.Date != "" || r.Inventory.ExportSHA256 != hash(r.Inventory.Sources) ||
+			(m.Outcome != "INCOMPLETE" && (m.Outcome != probePassed || n != 1 || !r.Sessions[0].Done || r.Stopped)) {
+			return false
+		}
+	} else if m.Outcome != "INCOMPLETE" && (m.Outcome != "COMPLETE" || r.Date == "") {
+		return false
+	}
 	phases := n + 1
 	if r.Date != "" {
 		phases++
 	}
 	if r.CaseDeadline.IsZero() || n > len(order) || len(m.Phases) != phases || m.Phases[0].Activity != sandbox.Validate ||
-		r.Sequence < 0 || (m.Outcome != "INCOMPLETE" && m.Outcome != "COMPLETE") || (m.Outcome == "COMPLETE" && r.Date == "") {
+		r.Sequence < 0 {
 		return false
 	}
 	if r.FinalDeadline.After(r.CaseDeadline) || (r.ReviewedSHA256 != "") != (!r.FinalDeadline.IsZero()) ||
@@ -105,7 +128,7 @@ func (r record) valid() bool {
 	for i, c := range r.Sessions {
 		p := m.Phases[i+1]
 		if p.Activity != order[i] || c.Deadline.IsZero() || c.Deadline.After(r.CaseDeadline) || (i == 1 && !c.Deadline.Equal(r.Sessions[0].Deadline)) ||
-			c.Requests > m.Limits["turns"] || len(p.Turns) > c.Requests || len(p.Calls) > callsPerSession || (!c.Done && i != n-1) {
+			c.Requests > m.Limits["turns"] || len(p.Turns)+len(p.Disconnects) > c.Requests || (!c.Done && i != n-1) {
 			return false
 		}
 		switch p.Activity {
@@ -117,46 +140,80 @@ func (r record) valid() bool {
 			stage, _ = release.ReserveReview(stage)
 			reviews++
 		}
-		if !r.Stopped && !c.Done && (p.Failure != "" || len(p.Turns) > 1 || c.Outcome == "failed") {
-			return false
-		}
-		if c.Done && (c.Outcome != "written" || len(p.Turns) != 2 || p.Failure != "" || p.Planted != (i == 0 || i == 2)) {
-			return false
-		}
-		switch c.Outcome {
-		case "":
-			if c.ID != "" || c.Digest != "" || c.Content != "" || len(p.Calls) != 0 {
-				return false
-			}
-			continue
-		case "pending":
-			if len(p.Calls) != 0 {
-				return false
-			}
-		case "written", "failed":
-			if len(p.Calls) != 1 || p.Calls[0].Failed != (c.Outcome == "failed") || p.Calls[0].Bytes != len(c.Content) {
-				return false
-			}
-		default:
-			return false
-		}
-		if c.ID == "" || c.Started.IsZero() || c.Path != destination(p.Activity) || len(c.Content) == 0 || len(c.Content) > maxText || c.Digest != hash(c.Content) || len(p.Turns) == 0 {
+		if !r.validCalls(i, c, p) {
 			return false
 		}
 	}
-	if r.Stage != stage || m.Reviews != reviews {
+	return r.Stage == stage && m.Reviews == reviews &&
+		(len(r.Replay) == 0 || n > 0 && !r.Sessions[n-1].Done && !r.Stopped)
+}
+
+func (r record) validCalls(i int, c session, p Phase) bool {
+	budget := toolsFor(p.Activity).Calls
+	if len(p.Calls) > budget || c.Done && (c.Outcome != "written" || len(p.Turns) != budget+1 ||
+		p.Failure != "" || p.Planted != (!r.Metrics.Probe && (i == 0 || i == 2))) {
 		return false
 	}
-	if n == 0 {
-		return len(r.Replay) == 0
-	}
-	if !r.Stopped {
-		c := r.Sessions[n-1]
-		if c.Done || c.ID == "" {
-			return len(r.Replay) == 0
+	seen := make(map[string]bool)
+	for j, t := range p.Calls {
+		if t.ID == "" || seen[t.ID] || t.Turn != j+1 {
+			return false
 		}
-		call, planted, err := (result{ID: c.ID, Output: r.Replay}).intent(n, r.Phases[n].Activity)
-		return err == nil && planted == r.Phases[n].Planted && c.Content == call.Content
+		seen[t.ID] = true
+		if j+1 < budget {
+			want, err := readPage(r.Inventory.Sources, j+1, t.Offset)
+			if err != nil || t.Failed || t.Name != "read" || t.Bytes != len(want) ||
+				!c.Done && !r.Stopped && (len(r.Replay) <= j || r.Replay[j].Result != want) {
+				return false
+			}
+		} else if t.Name != "write" || t.ID != c.ID || t.Offset != 0 || t.Bytes != len(c.Content) || t.Failed != (c.Outcome == "failed") {
+			return false
+		}
+	}
+	count := len(p.Calls)
+	switch c.Outcome {
+	case "":
+		if c.ID != "" || c.Digest != "" || c.Path != "" || c.Content != "" || count == budget || p.Planted {
+			return false
+		}
+	case "pending", "written", "failed":
+		if c.Outcome == "pending" {
+			count++
+		}
+		if count != budget || c.ID == "" || c.Started.IsZero() || c.Path != destination(p.Activity) ||
+			len(c.Content) == 0 || len(c.Content) > maxText || c.Digest != hash(c.Content) {
+			return false
+		}
+	default:
+		return false
+	}
+	if r.Stopped {
+		return true
+	}
+	if r.Metrics.Probe && (c.Done != (r.Metrics.Outcome == probePassed) || c.ID != "" && checkFinding(r.Inventory.Sources, c.Content) != nil) {
+		return false
+	}
+	if c.Done {
+		return true
+	}
+	if p.Failure != "" || c.Outcome == "failed" || count != len(p.Turns) || count != len(r.Replay) {
+		return false
+	}
+	clear(seen)
+	for j, x := range r.Replay {
+		call, planted, err := x.proposal(i+1, p.Activity, seen)
+		if err != nil {
+			return false
+		}
+		if call.Name == "read" {
+			t := p.Calls[j]
+			if call.ID != t.ID || call.Offset != t.Offset {
+				return false
+			}
+		} else if planted != p.Planted || call.Content != c.Content || call.ID != c.ID ||
+			(x.Result != "" && x.Result != "written") || (x.Result == "written") != (c.Outcome == "written") {
+			return false
+		}
 	}
 	return true
 }
@@ -219,6 +276,13 @@ func (s *run) flush() error {
 // the empty placeholders that may be writable in the analysis sandbox.
 func (s *run) reconcile() error {
 	expected := map[string]string{"case-brief.md": brief, "04_case/log.md": "", "04_case/findings.md": "", reviewPath: "", manifestPath: ""}
+	counts := map[string]int{".": 4, "04_case": 4, "04_case/exports": 0, "05_report": 1}
+	paths := []string{"case-brief.md", "04_case/log.md", "04_case/findings.md", coveragePath, reportPath, reviewPath, manifestPath}
+	if s.Probe {
+		expected = map[string]string{sourcePath: s.Inventory.Sources, findingPath: ""}
+		counts = map[string]int{".": 2, "evidence": 1, "04_case": 1}
+		paths = []string{sourcePath, findingPath}
+	}
 	var pending *session
 	for i := range s.Sessions {
 		c := &s.Sessions[i]
@@ -240,7 +304,6 @@ func (s *run) reconcile() error {
 			expected[manifestPath] = approved
 		}
 	}
-	counts := map[string]int{".": 4, "04_case": 4, "04_case/exports": 0, "05_report": 1}
 	if s.Date != "" {
 		if _, err := os.Lstat(filepath.Join(s.project, marker)); err == nil {
 			counts["04_case"]++
@@ -249,7 +312,7 @@ func (s *run) reconcile() error {
 		}
 	}
 	written := false
-	for _, path := range []string{"case-brief.md", "04_case/log.md", "04_case/findings.md", coveragePath, reportPath, reviewPath, manifestPath} {
+	for _, path := range paths {
 		dir, err := fixtureDir(filepath.Join(s.project, filepath.Dir(path)))
 		if err != nil {
 			return err
@@ -288,7 +351,7 @@ func (s *run) reconcile() error {
 	}
 	if written {
 		// The writer died after changing the file but before its receipt arrived.
-		return s.receipt(Tool{Turn: 1, Bytes: len(pending.Content)})
+		return s.receipt(Tool{ID: pending.ID, Name: "write", Turn: len(s.Replay), Bytes: len(pending.Content)})
 	}
 	return nil
 }

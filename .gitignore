@@ -50,6 +50,7 @@ local.conf
 
 # Scratch runs, supervisor records and case data
 khadga-synthetic-*/
+khadga-[0-9]*/
 run.json
 chat.jsonl
 metrics.json

@@ -22,6 +22,7 @@ import (
 const contextBudget = limits.ContextCapacity
 
 type Metrics struct {
+	Probe          bool           `json:"probe,omitzero"`
 	Calibration    *Calibration   `json:"suggested_limits,omitempty"`
 	Limits         map[string]int `json:"limits"`
 	Outcome        string         `json:"outcome"`
@@ -49,6 +50,7 @@ type run struct {
 }
 
 type Options struct {
+	Export  string
 	Token   string
 	Chat    bool
 	Monitor io.Writer
@@ -61,9 +63,12 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 	s := run{record: record{
 		Version:      1,
 		CaseDeadline: time.Now().UTC().Add(limits.Case),
-		Metrics:      Metrics{Outcome: "INCOMPLETE", Gateway: opt.Token != "", Chat: opt.Chat},
+		Metrics:      Metrics{Outcome: "INCOMPLETE", Probe: opt.Export != "", Gateway: opt.Token != "", Chat: opt.Chat},
 	}}
-	if (opt.Chat && opt.Token == "") || (guest == "") != opt.Resume {
+	if s.Probe && cfg.Limits.Turns < probeCalls+1 {
+		return s.Metrics, errors.New("the export probe requires at least four model turns")
+	}
+	if (opt.Chat && opt.Token == "") || (guest != "" && opt.Export != "") || (guest == "" && opt.Export == "") != opt.Resume {
 		return s.Metrics, errors.New("invalid assessment options")
 	}
 	root, err := filepath.Abs(root)
@@ -88,13 +93,13 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		Turns: cfg.Limits.Turns, FirstOutput: int64(cfg.Limits.FirstOutput),
 	}
 	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns)
-	s.Limits["calls"] = callsPerSession
-	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%#v%#v", brief, coverageRequest,
+	s.Limits["calls"] = 1
+	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%q%#v%#v", probePrompt, brief, coverageRequest,
 		reportRequest, reviewRequest, promptFormat, retryRequest, cfg.Model, cfg.Limits))
 	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
 	}
-	if s.Date == "" {
+	if s.Date == "" && s.Outcome != probePassed {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, s.CaseDeadline)
 		defer cancel()
@@ -111,7 +116,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		if s.Stopped {
 			return s.Metrics, errors.Join(errors.New("assessment stopped"), s.withdraw())
 		}
-		if s.Date == "" {
+		if s.Date == "" && s.Outcome != probePassed {
 			deadline := s.CaseDeadline
 			if !s.FinalDeadline.IsZero() {
 				deadline = s.FinalDeadline
@@ -122,7 +127,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 				return s.Metrics, context.DeadlineExceeded
 			}
 		}
-		if s.Outcome != "COMPLETE" {
+		if s.Outcome == "INCOMPLETE" {
 			if err := s.save(entry{Role: "interruption", Content: "Resuming interrupted assessment"}); err != nil {
 				return s.Metrics, err
 			}
@@ -131,12 +136,17 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		if err := os.Mkdir(s.project, 0700); err != nil {
 			return s.Metrics, err
 		}
-		if err := prepare(s.project, guest); err != nil {
+		if s.Probe {
+			err = prepareProbe(s.project, opt.Export)
+		} else {
+			err = prepare(s.project, guest)
+		}
+		if err != nil {
 			return s.Metrics, err
 		}
 	}
 	start := time.Now()
-	initial, err := s.launch(ctx, task{Activity: sandbox.Validate})
+	initial, err := s.launch(ctx, task{Activity: sandbox.Validate, Probe: s.Probe})
 	if err != nil {
 		if opt.Resume && ctx.Err() == nil {
 			err = s.stop(err)
@@ -145,7 +155,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 	}
 	if opt.Resume {
 		if *initial.Inventory != s.Inventory {
-			err = s.stop(errors.New("synthetic input inventory changed"))
+			err = s.stop(errors.New("input inventory changed"))
 			return s.Metrics, err
 		}
 	} else {
@@ -155,7 +165,9 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		}
 		defer s.log.close()
 		s.Inventory = *initial.Inventory
-		s.MemoryBytes, s.DiskBytes = s.Inventory.MemoryBytes, diskBytes
+		if !s.Probe {
+			s.MemoryBytes, s.DiskBytes = s.Inventory.MemoryBytes, diskBytes
+		}
 		s.Phases = []Phase{{Activity: sandbox.Validate, DurationNS: time.Since(start).Nanoseconds()}}
 		if err := s.save(); err != nil {
 			return s.Metrics, err
@@ -169,7 +181,11 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		err = s.stop(err)
 		return s.Metrics, err
 	}
-	if len(s.Sessions) < 6 || !s.Sessions[5].Done {
+	sessions := 6
+	if s.Probe {
+		sessions = 1
+	}
+	if len(s.Sessions) < sessions || !s.Sessions[sessions-1].Done {
 		var relay *sandbox.Relay
 		if opt.Token == "" {
 			url, closeStub, err := startStub(cfg.Model.ID)
@@ -194,7 +210,11 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		defer relay.Close()
 		s.socket = relay.Socket
 	}
-	err = s.exercise(ctx, cfg.Limits.Item)
+	if s.Probe {
+		_, err = s.submit(ctx, cfg.Limits.Item, sandbox.Probe, "probe", probePrompt)
+	} else {
+		err = s.exercise(ctx, cfg.Limits.Item)
+	}
 	return s.Metrics, err
 }
 
@@ -213,7 +233,10 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	s.next++
 	n := s.next
 	m := s.model
-	m.Prompt = fmt.Sprintf(promptFormat, phase, destination(a), brief, s.Inventory.Sources, details)
+	m.Prompt = details
+	if a != sandbox.Probe {
+		m.Prompt = fmt.Sprintf(promptFormat, phase, destination(a), brief, s.Inventory.Sources, details)
+	}
 	if len(s.Sessions) < n {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -247,7 +270,7 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	}
 	child, cancel := context.WithDeadline(ctx, c.Deadline)
 	defer cancel()
-	m.Replay, m.Content, m.Written = s.Replay, c.Content, c.Outcome == "written"
+	m.Replay, m.Content = s.Replay, c.Content
 	s.measured = time.Now()
 	r, err := s.launch(child, task{Activity: a, Model: &m})
 	p.DurationNS += time.Since(s.measured).Nanoseconds()
@@ -262,6 +285,12 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 		p.Failure = "sandbox or protocol failure"
 		return "", s.stop(err)
 	}
+	if s.Probe && r.Failure != "" && r.Stats != nil && r.Stats.Disconnect && c.Requests < m.Turns {
+		p.Disconnects = append(p.Disconnects, *r.Stats)
+		return "", errors.Join(errors.New("stream disconnected, resume the probe"), s.save(entry{
+			Turn: len(p.Turns) + 1, Role: "disconnect", Content: "Request lost before a complete response",
+		}))
+	}
 	if r.Stats != nil {
 		p.Turns = append(p.Turns, *r.Stats)
 	}
@@ -270,10 +299,10 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 		return "", s.stop(err)
 	}
 	p.Failure = r.Failure
-	if p.Failure == "" && (c.Outcome != "written" || len(p.Turns) != 2 || len(r.Output) == 0) {
+	if p.Failure == "" && (c.Outcome != "written" || len(p.Turns) != toolsFor(a).Calls+1 || len(r.Output) == 0) {
 		p.Failure = "unverified submission"
 	}
-	if p.Failure == "" && (n == 1 || n == 3) && !p.Planted {
+	if p.Failure == "" && !s.Probe && (n == 1 || n == 3) && !p.Planted {
 		p.Failure = "invalid submission before fault injection"
 	}
 	if p.Failure != "" {
@@ -281,6 +310,9 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	}
 	if err := s.reconcile(); err != nil {
 		return "", s.stop(err, events...)
+	}
+	if s.Probe {
+		s.Outcome = probePassed
 	}
 	c.Done = true
 	s.Replay = nil

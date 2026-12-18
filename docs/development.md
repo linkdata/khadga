@@ -1,6 +1,7 @@
 # Development and tests
 
-See the [examiner’s guide](../README.md) to run the six-session exercise.
+See the [examiner’s guide](../README.md) for a text export and the
+[practice assessment](go-assessment.md#run-a-practice-assessment) for the six-session exercise.
 Use the [settings reference](settings.md) to test custom limits.
 
 ## Build and run the test suite
@@ -102,7 +103,9 @@ the stream clock stops while the item and case clocks keep running.
 A batch that would exceed the remaining call budget fails before any call
 runs. The stub counts serialized request bytes, including tools and replay,
 against 80% of a 64 KiB context.
-The [six-session assessment](go-assessment.md) permits one write per session and records server-reported token counts when available.
+The [six-session assessment](go-assessment.md) permits one write per session.
+The export check allows two reads, one write and up to five model requests.
+Both record server-reported token counts when available.
 The byte budget is independent of model-specific token capacity.
 
 Case expiry pauses the run. Use `synthetic -no-case-deadline` on a new run
@@ -135,6 +138,7 @@ to the scratch project and can survive a failed attempt.
 | Activity | Writable project paths |
 |---|---|
 | Synthetic | `04_case/exports/` |
+| Export check | `04_case/findings.md` |
 | Analysis | `04_case/log.md`, `04_case/findings.md`, `04_case/exports/` |
 | Draft or fix | `05_report/` except `cited-files.sha256` |
 | Independent review | `04_case/review.md` |
@@ -144,7 +148,13 @@ Individual file mounts must already exist. The launcher rejects symlinks,
 hard-linked files, sockets and other special files anywhere in the scratch
 project. The supervisor keeps `run.json` outside the mount.
 
-The model can only call `write` for the assigned file. The full suite uses
+The model can write only the assigned file. The export check also offers
+`read` on a single source. The tests exercise both protocols with split
+arguments, reasoning replay, duplicate IDs and a disconnect after an accepted
+call. The supervisor checks each result and journals the full exchange before
+the next request. Restart rebuilds the same history without repeating calls.
+
+The full suite uses
 temporary projects, local sockets and fixed Bash commands to check both
 file tools and shell writes. It also tests forged events, manifest protection, symlink swaps,
 network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,

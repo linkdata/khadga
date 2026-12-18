@@ -1,15 +1,15 @@
 # Khadga
 
-Khadga checks evidence coverage and produces an independently reviewed
-forensic report. **Today it accepts generated test data only.** Keep real
-evidence out of the exercise. The default model is an offline stub.
+Khadga can check one small text export or run a practice assessment.
+It runs on Linux. The default model is an offline stub.
 
-The planned workflow is to create a case directory, put your evidence
-in it and run `khadga` there. For now, bare `khadga` prints usage.
+The intended workflow is to make a case directory, put evidence in it
+and run `khadga` there. Today, bare `khadga` prints usage. Extract the
+records you want to examine with a forensic tool first.
 
-## Run a practice assessment
+## Install
 
-Use Linux on amd64 or arm64, with [bubblewrap and user namespaces](docs/development.md#linux-sandbox).
+Use Linux on amd64 or arm64 with [bubblewrap and user namespaces](docs/development.md#linux-sandbox).
 From the checkout, build once with Go 1.27.3.
 
 ```sh
@@ -17,29 +17,29 @@ CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go install -buildvcs=false ./cmd/kha
 export PATH="$(go env GOPATH)/bin:$PATH"
 ```
 
-Make a directory, put the two generated files in it and run Khadga there.
+## Check a text export
+
+Use a regular UTF-8 file with 2–200 nonblank lines, LF line endings and
+at most 8 KiB. Try the offline workflow in a private directory.
 
 ```sh
 practice=$(mktemp -d) && cd "$practice" || exit 1
-printf 'ISFTEST-READY\n' > serial.log
-printf '%s\n' 'ISFTEST_ENV=envmarker42' 'ISFTEST-KMSG test kernel log line' \
-    '/tmp/isftest-open.txt' > mem.raw
-khadga assess -guest . -keep
+printf '09:00 backup started\n09:05 backup completed\n' > events.txt
+khadga assess -export events.txt
 ```
 
-## Review the result
-
 Khadga prints a private run directory and shows the chat as it works.
-Open `project/05_report/assessment.md` there. Read the review in
-`project/04_case/review.md`. The file `project/05_report/cited-files.sha256`
-lists the hashes of the reviewed report and its sources.
+Open `project/04_case/findings.md` there. Compare both quotes with
+`project/evidence/observations.txt`. **`PROBE_PASSED` verifies the quotes
+and file checks.** You still need to assess the interpretation. The stub
+only demonstrates the workflow.
 
-`project/04_case/REPORT_DONE` records the release decision. `COMPLETE`
-means the checks passed. The forensic verdict in this exercise is
-`Inconclusive`. Treat a report without a marker as unfinished.
+To use a [private model](docs/go-assessment.md#use-a-private-model), first
+check that every line may be shared with it. The entire export goes to
+the selected server in two reads. Keep the run directory private.
 
-After an interruption, run `khadga assess -resume DIR` with the printed
-run directory. Keep the entire directory private.
+After an interruption, use `khadga assess -resume DIR` with the printed
+directory and repeat any gateway flags.
 
-[Assessment and chat logs](docs/go-assessment.md) · [Settings](docs/settings.md) ·
+[Practice assessment and chat logs](docs/go-assessment.md) · [Settings](docs/settings.md) ·
 [Development and tests](docs/development.md) · [Software inventory](docs/go-sbom.md)

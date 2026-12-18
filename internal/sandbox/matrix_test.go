@@ -29,7 +29,7 @@ var matrix = []struct {
 	{"04_case/REPORT_DONE", "protected", nil},
 	{"04_case/unlisted", "", nil},
 	{"04_case/log.md", "log", []Activity{Analysis}},
-	{"04_case/findings.md", "findings", []Activity{Analysis}},
+	{"04_case/findings.md", "findings", []Activity{Analysis, Probe}},
 	{"04_case/review.md", "review", []Activity{Review}},
 	{"04_case/exports/prior.txt", "prior", []Activity{Analysis, Synthetic}},
 	{"04_case/exports/synthetic.txt", "", []Activity{Analysis, Synthetic}},
@@ -66,7 +66,7 @@ func TestActivityMatrix(t *testing.T) {
 	}
 	defer host.Close()
 
-	for _, activity := range []Activity{Analysis, Draft, Fix, Review, Validate, Finalize, Synthetic} {
+	for _, activity := range []Activity{Analysis, Probe, Draft, Fix, Review, Validate, Finalize, Synthetic} {
 		t.Run(string(activity), func(t *testing.T) {
 			project := t.TempDir()
 			for _, target := range matrix {

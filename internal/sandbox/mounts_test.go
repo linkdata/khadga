@@ -30,6 +30,7 @@ func TestActivityMounts(t *testing.T) {
 	root := mountFixture(t)
 	for activity, writable := range map[Activity][]string{
 		Synthetic: {"04_case/exports"},
+		Probe:     {"04_case/findings.md"},
 		Analysis:  {"04_case/log.md", "04_case/findings.md", "04_case/exports"},
 		Draft:     {"05_report"},
 		Fix:       {"05_report"},
@@ -73,7 +74,7 @@ func TestActivityMounts(t *testing.T) {
 
 			for rel, allowed := range map[string]bool{
 				"04_case/log.md":             activity == Analysis,
-				"04_case/findings.md":        activity == Analysis,
+				"04_case/findings.md":        activity == Analysis || activity == Probe,
 				"04_case/exports/nested/out": activity == Analysis || activity == Synthetic,
 				"04_case/review.md":          activity == Review,
 				"05_report/index.md":         activity == Draft || activity == Fix,
@@ -140,16 +141,22 @@ func TestUnsafeProjectMounts(t *testing.T) {
 }
 
 func TestMissingOrWrongMountTarget(t *testing.T) {
-	root := mountFixture(t)
-	path := filepath.Join(root, "05_report/cited-files.sha256")
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
+	for activity, target := range map[Activity]string{
+		Probe: "04_case/findings.md",
+		Draft: "05_report/cited-files.sha256",
+		Fix:   "05_report/cited-files.sha256",
+	} {
+		root := mountFixture(t)
+		path := filepath.Join(root, target)
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
+		rejectMount(t, root, activity)
+		if err := os.Mkdir(path, 0700); err != nil {
+			t.Fatal(err)
+		}
+		rejectMount(t, root, activity)
 	}
-	rejectMount(t, root, Draft)
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	rejectMount(t, root, Fix)
 }
 
 func TestSwappedMountSource(t *testing.T) {

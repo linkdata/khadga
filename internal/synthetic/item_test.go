@@ -268,7 +268,7 @@ func (w localWorkers) inspect(context.Context) (string, error) {
 }
 
 func (w localWorkers) attempt(ctx context.Context, task string) error {
-	return agent.Attempt(ctx, w.model, task, outputPath, func(call agent.Write) (string, error) {
+	return agent.Attempt(ctx, w.model, task, outputPath, func(call agent.Call) (string, error) {
 		if err := w.intent(call.ID, digest([]byte(call.Content)), call.Turn); err != nil {
 			return "", err
 		}
