@@ -168,8 +168,11 @@ func inspectProject(project string) (Inventory, error) {
 func RunProject(ctx context.Context, project string, cfg settings.Settings, opt Options) (Metrics, error) {
 	var s run
 	s.Outcome = "INCOMPLETE"
-	if opt.Resume || len(opt.Exports) != 0 || opt.Chat && opt.Token == "" {
+	if opt.Resume || len(opt.Exports) != 0 {
 		return s.Metrics, errors.New("invalid project options")
+	}
+	if err := opt.checkGateway(cfg.Model); err != nil {
+		return s.Metrics, err
 	}
 	abs, err := filepath.Abs(project)
 	if err != nil {

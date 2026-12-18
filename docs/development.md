@@ -131,7 +131,10 @@ check stops the run. There is no unsandboxed fallback.
 Each worker gets a private home, temporary directories and loopback network.
 Only model sessions receive a relay socket. The default route forwards
 `POST /v1/responses` to a loopback stub. Only an explicit `-gateway` can select
-an upstream server. Each relay permits one fixed path. Separate pipes carry
+an upstream server. Each relay permits one fixed path. The
+[gateway tests](../internal/sandbox/gateway_test.go) exercise both paths
+over HTTP and HTTPS with and without bearer authentication. They check
+server names, redirects and removal of worker-supplied headers. Separate pipes carry
 the task and bounded worker results. The supervisor owns the acceptance
 decision. A worker cannot mark an item complete.
 

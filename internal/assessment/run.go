@@ -54,18 +54,32 @@ type run struct {
 
 type Options struct {
 	Exports []string
+	Gateway bool
 	Token   string
 	Chat    bool
 	Monitor io.Writer
 	Resume  bool
 }
 
+func (opt Options) checkGateway(model settings.Model) error {
+	if opt.Gateway {
+		return model.CheckGateway(opt.Token)
+	}
+	if opt.Chat || opt.Token != "" {
+		return errors.New("chat and credentials require a gateway")
+	}
+	return nil
+}
+
 // Run keeps the authoritative record and log outside the worker mount.
 // Only an explicit resume may reuse an existing project.
 func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Options) (Metrics, error) {
 	var s run
-	if (opt.Chat && opt.Token == "") || (guest != "" && len(opt.Exports) > 0) || (guest == "" && len(opt.Exports) == 0) != opt.Resume {
+	if (guest != "" && len(opt.Exports) > 0) || (guest == "" && len(opt.Exports) == 0) != opt.Resume {
 		return Metrics{Outcome: "INCOMPLETE"}, errors.New("invalid assessment options")
+	}
+	if err := opt.checkGateway(cfg.Model); err != nil {
+		return Metrics{Outcome: "INCOMPLETE"}, err
 	}
 	return s.execute(ctx, root, guest, cfg, opt)
 }
@@ -73,7 +87,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Settings, opt Options) (Metrics, error) {
 	s.Version = 1
 	s.CaseDeadline = time.Now().UTC().Add(limits.Case)
-	s.Metrics = Metrics{Outcome: "INCOMPLETE", Probe: s.projectDir != nil || len(opt.Exports) > 0, Gateway: opt.Token != "", Chat: opt.Chat}
+	s.Metrics = Metrics{Outcome: "INCOMPLETE", Probe: s.projectDir != nil || len(opt.Exports) > 0, Gateway: opt.Gateway, Chat: opt.Chat}
 	if s.projectDir == nil && s.Probe && cfg.Limits.Turns < probeCalls+1 {
 		return s.Metrics, errors.New("the export probe requires at least four model turns")
 	}
@@ -101,7 +115,7 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 		return s.Metrics, err
 	}
 	defer s.root.Close()
-	if opt.Token == "" {
+	if !opt.Gateway {
 		cfg.Model.ID = "synthetic"
 	}
 	s.model = modelTask{
@@ -216,25 +230,18 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 	}
 	if s.Probe || len(s.Sessions) < 6 || !s.Sessions[5].Done {
 		var relay *sandbox.Relay
-		if opt.Token == "" {
-			url, closeStub, err := startStub(cfg.Model.ID)
-			if err != nil {
-				return s.Metrics, err
+		if opt.Gateway {
+			relay, err = sandbox.StartGateway(ctx, cfg.Model, opt.Token, opt.Chat)
+		} else {
+			url, closeStub, stubErr := startStub(cfg.Model.ID)
+			if stubErr != nil {
+				return s.Metrics, stubErr
 			}
 			defer closeStub()
 			relay, err = sandbox.StartRelay(ctx, url)
-			if err != nil {
-				return s.Metrics, err
-			}
-		} else {
-			start := sandbox.StartGateway
-			if opt.Chat {
-				start = sandbox.StartChatGateway
-			}
-			relay, err = start(ctx, cfg.Model.Host, cfg.Model.Port, opt.Token)
-			if err != nil {
-				return s.Metrics, err
-			}
+		}
+		if err != nil {
+			return s.Metrics, err
 		}
 		defer relay.Close()
 		s.socket = relay.Socket

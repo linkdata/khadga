@@ -32,14 +32,15 @@ func TestDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Model.Host != "stub.invalid" || cfg.Model.Port != 1 || cfg.Model.ID != "synthetic" ||
+	if cfg.Model.Scheme != "https" || cfg.Model.Auth != "bearer" ||
+		cfg.Model.Host != "stub.invalid" || cfg.Model.Port != 1 || cfg.Model.ID != "synthetic" ||
 		cfg.Model.InnerPort != 11434 || cfg.Limits != (Limits{FirstOutput: time.Hour, Item: 4 * time.Hour, Turns: 32}) ||
 		len(cfg.Sandbox.ReadOnlyMounts) != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	t.Run("all", func(t *testing.T) {
 		writeSettings(t, `{
-			"model": {"host":"::1", "port":65535, "id":"a/b", "inner_port":1},
+			"model": {"scheme":"http", "auth":"none", "host":"::1", "port":65535, "id":"a/b", "inner_port":1},
 			"limits": {"first_output":"250ms", "item":"1h15m", "turns":45},
 			"sandbox": {"read_only_mounts":["/srv/reference", "/srv/read only"]}
 		}`)
@@ -47,7 +48,8 @@ func TestDefaultsAndOverrides(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Model.Host != "::1" || got.Model.Port != 65535 || got.Model.ID != "a/b" ||
+		if got.Model.Scheme != "http" || got.Model.Auth != "none" ||
+			got.Model.Host != "::1" || got.Model.Port != 65535 || got.Model.ID != "a/b" ||
 			got.Model.InnerPort != 1 || got.Limits != (Limits{FirstOutput: 250 * time.Millisecond, Item: 75 * time.Minute, Turns: 45}) ||
 			!slices.Equal(got.Sandbox.ReadOnlyMounts, []string{"/srv/reference", "/srv/read only"}) {
 			t.Fatalf("unexpected overrides: %+v", got)

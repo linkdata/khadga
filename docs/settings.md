@@ -5,14 +5,16 @@ see [model access](go-assessment.md#use-a-private-model).
 
 Use `khadga check-settings` to validate `~/.config/khadga/local.json` without
 starting a worker or contacting a model. Keep the file outside the checkout.
-This example uses a fictitious host and shows all five optional settings
+This example uses a fictitious host and shows the optional settings
 with their defaults.
 
 ```json
 {
   "model": {
+    "scheme": "https",
     "host": "stub.invalid",
     "port": 8080,
+    "auth": "bearer",
     "id": "synthetic",
     "inner_port": 11434
   },
@@ -34,6 +36,34 @@ take positive Go durations such as `250ms` or `1h15m`. Turns must be a positive
 integer. The export check requires at least four turns and caps each session
 at five turns.
 Mount entries must be clean absolute paths.
+
+Choose the connection and authentication independently. Both options apply
+to Responses and Chat Completions.
+
+| Setting | Default | Other choice |
+|---|---|---|
+| `model.scheme` | `https` verifies the server certificate | `http` sends traffic in cleartext |
+| `model.auth` | `bearer` reads a token from stdin | `none` leaves stdin untouched and omits the authorization header |
+
+For a keyless HTTP test server, a minimal file looks like this.
+
+```json
+{
+  "model": {
+    "scheme": "http",
+    "host": "localhost",
+    "port": 8080,
+    "auth": "none",
+    "id": "test-model"
+  }
+}
+```
+
+Replace the host, port and model ID with the server's values. Keep `/v1`
+out of the host field. Run `khadga check-settings`, then use
+`khadga -gateway -chat` in the project for Chat Completions.
+**HTTP exposes all prompts, evidence records, replies and any bearer token
+to anyone who can read traffic along the route.** Use HTTPS for sensitive data.
 
 With `-gateway` the supervisor reads the file once before starting work. It accepts a
 single JSON object up to 1 MiB and rejects duplicate or unknown fields,

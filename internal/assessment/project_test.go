@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -101,6 +102,54 @@ func TestProjectRefusesConflicts(t *testing.T) {
 				t.Fatal("followed link")
 			}
 		})
+	}
+}
+
+func TestSandboxProjectKeylessHTTP(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	cfg := settings.Defaults()
+	cfg.Model.Scheme, cfg.Model.Auth, cfg.Model.ID = "http", "none", "fixture"
+	url, closeStub, err := startStub(cfg.Model.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := netip.MustParseAddrPort(strings.TrimPrefix(url, "http://"))
+	cfg.Model.Host, cfg.Model.Port = addr.Addr().String(), int(addr.Port())
+	files := map[string]string{"evidence/events": "port=3051\n"}
+	dir := projectWith(t, files)
+	opt := Options{Gateway: true}
+	got, err := RunProject(t.Context(), dir, cfg, opt)
+	// Only the configured server knows to reject the wrong model ID.
+	wrong := cfg
+	wrong.Model.ID = "other"
+	rejected, rejectErr := RunProject(t.Context(), projectWith(t, files), wrong, opt)
+	closeStub()
+	if err != nil || !got.Gateway || got.Outcome != probePassed {
+		t.Fatalf("keyless HTTP: %s %v", got.Outcome, err)
+	}
+	if rejectErr == nil || rejected.Outcome != "INCOMPLETE" {
+		t.Fatal("ignored the configured gateway")
+	}
+	chat := readProject(t, dir, ".khadga/chat.jsonl")
+	got, err = RunProject(t.Context(), dir, cfg, opt)
+	if err != nil || !got.Gateway || got.Outcome != probePassed || readProject(t, dir, ".khadga/chat.jsonl") != chat {
+		t.Fatalf("completed gateway restart: %s %v", got.Outcome, err)
+	}
+	for _, mode := range []string{"offline", "https", "bearer"} {
+		changed, options := cfg, opt
+		switch mode {
+		case "offline":
+			options.Gateway = false
+		case "https":
+			changed.Model.Scheme = "https"
+		case "bearer":
+			changed.Model.Auth, options.Token = "bearer", "fixture"
+		}
+		if m, err := RunProject(t.Context(), dir, changed, options); err == nil || m.Outcome != "INCOMPLETE" {
+			t.Errorf("resumed with changed gateway mode %s", mode)
+		}
 	}
 }
 

@@ -21,7 +21,7 @@ const assessUsage = "[-gateway [-chat]] | assess (-guest DIR [-keep] | -export F
 
 func assess(args []string, stdin io.Reader) error {
 	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
-	gateway := flags.Bool("gateway", false, "use the configured private HTTPS model gateway with a bearer token on stdin")
+	gateway := flags.Bool("gateway", false, "use the configured private model server (bearer authentication reads a token from stdin)")
 	chat := flags.Bool("chat", false, "use Chat Completions instead of Responses with -gateway")
 	var guest, resume string
 	var keep bool
@@ -57,18 +57,19 @@ func assess(args []string, stdin io.Reader) error {
 		if err != nil {
 			return err
 		}
-		raw, err := io.ReadAll(io.LimitReader(stdin, 8193))
-		if err != nil || len(raw) > 8192 {
-			return errors.New("invalid gateway credential")
+		if cfg.Model.Scheme == "http" {
+			fmt.Fprintln(os.Stderr, "Warning! HTTP sends model traffic and any bearer token without encryption.")
 		}
-		token = strings.TrimSuffix(strings.TrimSuffix(string(raw), "\n"), "\r")
-		if token == "" {
-			return errors.New("expected a gateway credential on stdin")
+		if cfg.Model.Auth == "bearer" {
+			token, err = readToken(stdin)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opt := assessment.Options{Exports: exports, Resume: resume != "", Token: token, Chat: *chat, Monitor: os.Stderr}
+	opt := assessment.Options{Exports: exports, Resume: resume != "", Gateway: *gateway, Token: token, Chat: *chat, Monitor: os.Stderr}
 	if project {
 		dir, err := os.Getwd()
 		if err != nil {
@@ -97,6 +98,27 @@ func assess(args []string, stdin io.Reader) error {
 		}
 	}
 	return writeMetrics(result, runErr)
+}
+
+func readToken(stdin io.Reader) (string, error) {
+	if f, ok := stdin.(*os.File); ok {
+		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
+			fmt.Fprintln(os.Stderr, "Waiting for a bearer token on stdin until EOF. Pipe it from a credential helper.")
+		}
+	}
+	// Allow one trailing LF or CRLF and keep an extra byte to detect overflow.
+	raw, err := io.ReadAll(io.LimitReader(stdin, settings.MaxTokenBytes+3))
+	if err != nil {
+		return "", errors.New("invalid gateway credential")
+	}
+	token, newline := strings.CutSuffix(string(raw), "\n")
+	if newline {
+		token = strings.TrimSuffix(token, "\r")
+	}
+	if token == "" {
+		return "", errors.New("expected a gateway credential on stdin")
+	}
+	return token, nil
 }
 
 func writeMetrics(result assessment.Metrics, runErr error) error {

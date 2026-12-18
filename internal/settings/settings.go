@@ -21,17 +21,22 @@ import (
 )
 
 const (
-	localFile = ".config/khadga/local.json"
-	maxSize   = 1 << 20
+	localFile     = ".config/khadga/local.json"
+	maxSize       = 1 << 20
+	MaxTokenBytes = 8192
 )
 
+type Model struct {
+	Scheme    string `json:"scheme"`
+	Host      string `json:"host"`
+	Port      int    `json:"port"`
+	Auth      string `json:"auth"`
+	ID        string `json:"id"`
+	InnerPort int    `json:"inner_port"`
+}
+
 type Settings struct {
-	Model struct {
-		Host      string `json:"host"`
-		Port      int    `json:"port"`
-		ID        string `json:"id"`
-		InnerPort int    `json:"inner_port"`
-	} `json:"model"`
+	Model   Model  `json:"model"`
 	Limits  Limits `json:"limits"`
 	Sandbox struct {
 		ReadOnlyMounts []string `json:"read_only_mounts"`
@@ -47,7 +52,7 @@ type Limits struct {
 // Defaults leaves the required, host-specific values unset.
 func Defaults() Settings {
 	var s Settings
-	s.Model.InnerPort = 11434
+	s.Model = Model{Scheme: "https", Auth: "bearer", InnerPort: 11434}
 	s.Limits = Limits{FirstOutput: limits.FirstOutput, Item: limits.Item, Turns: limits.Turns}
 	return s
 }
@@ -164,12 +169,37 @@ func checkObject(data []byte) error {
 	return nil
 }
 
-func (s Settings) validate(path string) error {
+func (m Model) validateServer() error {
 	switch {
-	case !validHost(s.Model.Host):
+	case m.Scheme != "https" && m.Scheme != "http":
+		return errors.New("model.scheme: expected http or https")
+	case m.Auth != "bearer" && m.Auth != "none":
+		return errors.New("model.auth: expected bearer or none")
+	case !validHost(m.Host):
 		return errors.New("model.host: required hostname or IP address")
-	case s.Model.Port < 1 || s.Model.Port > 65535:
+	case m.Port < 1 || m.Port > 65535:
 		return errors.New("model.port: required integer from 1 to 65535")
+	}
+	return nil
+}
+
+// CheckGateway never stores the token in settings or the run revision.
+func (m Model) CheckGateway(token string) error {
+	if err := m.validateServer(); err != nil {
+		return err
+	}
+	if (m.Auth == "bearer") != (token != "") || len(token) > MaxTokenBytes ||
+		strings.IndexFunc(token, func(r rune) bool { return r < '!' || r > '~' }) >= 0 {
+		return errors.New("invalid gateway credential")
+	}
+	return nil
+}
+
+func (s Settings) validate(path string) error {
+	if err := s.Model.validateServer(); err != nil {
+		return err
+	}
+	switch {
 	case strings.TrimSpace(s.Model.ID) == "" || strings.ContainsRune(s.Model.ID, 0):
 		return errors.New("model.id: required nonblank model identifier")
 	// Even a fully escaped identifier must fit the bounded worker task.

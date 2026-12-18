@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/linkdata/khadga/internal/settings"
 )
 
 func TestSettingsBeforeStartup(t *testing.T) {
@@ -53,19 +55,53 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"model":{"host":"stub.invalid","port":443,"id":"fixture"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, token := range []string{"", "\r\n", strings.Repeat("x", 8193)} {
+	for _, token := range []string{"", "\r\n", "bad\r", "two\nlines", "bad token", strings.Repeat("x", settings.MaxTokenBytes+1) + "\r\n"} {
 		for _, args := range [][]string{
 			{"-gateway"}, {"-gateway", "-chat"},
 			{"assess", "-guest", guest, "-gateway"}, {"assess", "-export", guest, "-gateway"}, {"assess", "-resume", guest, "-gateway"},
 		} {
 			err := assess(args, strings.NewReader(token))
-			if err == nil || !strings.Contains(err.Error(), "credential") {
+			if err == nil || !strings.Contains(err.Error(), "credential") || strings.Contains(err.Error(), "bad token") {
 				t.Fatalf("%v: expected credential check, got %v", args, err)
 			}
 		}
 	}
 	if files, err := os.ReadDir(scratch); err != nil || len(files) != 0 {
 		t.Fatalf("unexpected assessment scratch: %v, %v", files, err)
+	}
+}
+
+func TestReadToken(t *testing.T) {
+	want := strings.Repeat("x", settings.MaxTokenBytes)
+	for _, suffix := range []string{"", "\n", "\r\n"} {
+		if got, err := readToken(strings.NewReader(want + suffix)); err != nil || got != want {
+			t.Errorf("incorrect token handling for suffix %q", suffix)
+		}
+	}
+}
+
+func TestGatewayStdin(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	path := filepath.Join(os.Getenv("HOME"), ".config/khadga/local.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, scheme := range []string{"http", "https"} {
+		for _, auth := range []string{"none", "bearer"} {
+			cfg := `{"model":{"scheme":"` + scheme + `","auth":"` + auth + `","host":"stub.invalid","port":8080,"id":"fixture"}}`
+			if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
+				t.Fatal(err)
+			}
+			for _, args := range [][]string{{"-gateway"}, {"-gateway", "-chat"}} {
+				in := strings.NewReader("fixture\r\n")
+				// Stop at the missing evidence directory before any network access.
+				err := assess(args, in)
+				if err == nil || !strings.Contains(err.Error(), "evidence") || (in.Len() == 0) != (auth == "bearer") {
+					t.Fatalf("%s %s %v: unexpected stdin handling or project error: %v", scheme, auth, args, err)
+				}
+			}
+		}
 	}
 }
 

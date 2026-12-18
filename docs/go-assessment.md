@@ -178,18 +178,26 @@ Neither raw RAM nor arbitrary serial output is sent to the model.
 
 ## Use a private model
 
-Get operator approval before using a shared model server. Set the private
-[local settings](settings.md) to the HTTPS host, port and
-model ID. For a project, pipe a bearer token from a trusted credential helper
-into `khadga -gateway` or `khadga -gateway -chat`. Supply the same flags
-and a fresh token each time you restart. Check that the selected guidance
-and all text evidence can go to this server. For scratch exercises use
+Configure the server in [local settings](settings.md). Check that the
+selected guidance and all evidence records may go to this server.
+In a project, run `khadga -gateway` for Responses or
+`khadga -gateway -chat` for Chat Completions. For scratch exercises use
 `khadga assess -export FILE -gateway` or
-`khadga assess -guest DIR -gateway -keep`. Keep credentials out of command
-arguments, source files and logs. Only the supervisor reads the token.
-The host relay pins a private or loopback address, verifies the server
-certificate and adds authorization on the final hop. It ignores proxy
-settings and rejects redirects. Additional host mounts are never used.
+`khadga assess -guest DIR -gateway -keep`.
+
+- With `model.auth` set to `none`, start the command directly. Khadga
+  skips stdin and sends no authorization header.
+- With `bearer` (the default), pipe the token from a trusted credential
+  helper into the command. Use up to 8192 printable ASCII bytes without
+  spaces, optionally followed by LF or CRLF. Keep the token out of settings,
+  arguments and logs.
+  Only the supervisor reads it and adds it on the final hop.
+
+Both modes support HTTPS and HTTP. HTTPS is the default and verifies the
+server certificate. HTTP sends all traffic, including any token, unencrypted.
+The host relay accepts hostnames only when every result is a private or
+loopback address. It uses the first address, ignores proxy settings and
+rejects redirects. Additional host mounts are never used.
 
 The default request is streamed `POST /v1/responses` with `store: false`.
 For a gateway that supports only `POST /v1/chat/completions`, add `-chat`.
@@ -250,8 +258,9 @@ khadga assess -resume DIR
 ```
 
 For a gateway run, repeat `-gateway` and the original protocol choice
-(`-chat` if used). Supply a fresh credential on stdin. The model settings
-and limits must match. Omit `-guest`, `-export` and `-keep`. Resume uses
+(`-chat` if used). Supply a token on stdin only for bearer authentication.
+The scheme, authentication mode, other model settings and limits must match.
+Omit `-guest`, `-export` and `-keep`. Resume uses
 the existing private directory and keeps the project. Only one supervisor
 can use it at a time.
 

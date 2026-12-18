@@ -4,48 +4,41 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
-	"strings"
 
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/settings"
 )
 
-// StartGateway exposes a private socket for the Responses endpoint.
-func StartGateway(ctx context.Context, host string, port int, token string) (*Relay, error) {
-	return startGateway(ctx, host, port, token, modelPath)
-}
-
-// StartChatGateway exposes a private socket for the Chat Completions endpoint.
-func StartChatGateway(ctx context.Context, host string, port int, token string) (*Relay, error) {
-	return startGateway(ctx, host, port, token, chatPath)
-}
-
-// The host resolves the gateway once, verifies TLS for its configured name
-// and adds the credential.
-func startGateway(ctx context.Context, host string, port int, token, path string) (*Relay, error) {
+// StartGateway pins the private address once. Only the supervisor selects
+// the scheme, protocol and optional bearer credential for the last hop.
+func StartGateway(ctx context.Context, model settings.Model, token string, chat bool) (*Relay, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if token == "" || strings.IndexFunc(token, func(r rune) bool { return r < '!' || r > '~' }) >= 0 {
-		return nil, errors.New("invalid gateway credential")
+	if err := model.CheckGateway(token); err != nil {
+		return nil, err
 	}
-	address, err := gatewayAddress(ctx, host, port, net.DefaultResolver.LookupNetIP)
+	address, err := gatewayAddress(ctx, model.Host, model.Port, net.DefaultResolver.LookupNetIP)
 	if err != nil {
 		return nil, err
 	}
-	// The transport derives the certificate name from the HTTPS URL. Only
-	// the TCP dial uses the selected numeric address.
-	origin := "https://" + net.JoinHostPort(host, strconv.Itoa(port))
-	return startSocket(ctx, relayTo(pinnedTransport("tcp", address), origin, path, token))
+	return startSocket(ctx, gatewayHandler(model, token, chat, pinnedTransport("tcp", address)))
+}
+
+func gatewayHandler(model settings.Model, token string, chat bool, transport http.RoundTripper) http.HandlerFunc {
+	path := modelPath
+	if chat {
+		path = chatPath
+	}
+	// HTTPS authenticates the configured host. Only the dial uses the pinned IP.
+	origin := model.Scheme + "://" + net.JoinHostPort(model.Host, strconv.Itoa(model.Port))
+	return relayTo(transport, origin, path, token)
 }
 
 func gatewayAddress(ctx context.Context, host string, port int, lookup func(context.Context, string, string) ([]netip.Addr, error)) (string, error) {
-	ip, _ := netip.ParseAddr(host)
-	if host == "" || port < 1 || port > 65535 || strings.ContainsAny(host, "/\\@?#[]% \t\r\n") ||
-		(strings.Contains(host, ":") && !ip.Is6()) {
-		return "", errors.New("invalid gateway host or port")
-	}
 	ctx, cancel := context.WithTimeout(ctx, limits.Connection)
 	defer cancel()
 	addrs, err := lookup(ctx, "ip", host)
