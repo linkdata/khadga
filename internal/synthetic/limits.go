@@ -109,7 +109,7 @@ func (s *session) interrupt(ctx context.Context) error {
 		return s.finish(paused, errCaseDeadline.Error(), context.DeadlineExceeded)
 	case errItemDeadline:
 		if len(s.Calls) == 0 {
-			return s.finish(blocked, errItemDeadline.Error(), nil)
+			return s.block(errItemDeadline.Error(), errItemDeadline)
 		}
 		return s.finish(paused, "unverified write: "+errItemDeadline.Error(), context.DeadlineExceeded)
 	}

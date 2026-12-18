@@ -55,8 +55,14 @@ func (s *session) removeMarker() error {
 // Invalidate approval durably before any writer is given access. Restoring
 // old bytes after a detected change must not resurrect the previous review.
 func (s *session) invalidateReport(cause error) error {
-	s.Release.reset()
-	return errors.Join(cause, s.removeMarker(), s.save())
+	return errors.Join(cause, s.revokeRelease(), s.save())
+}
+
+func (s *session) revokeRelease() error {
+	if s.Release != nil {
+		s.Release.reset()
+	}
+	return s.removeMarker()
 }
 
 func (s *session) reportDir(create bool) (*os.File, error) {
@@ -72,8 +78,27 @@ func (s *session) reportDir(create bool) (*os.File, error) {
 	return dir, err
 }
 
+func (r record) reportEligible() bool {
+	if r.Status != accepted || r.Run.Status != running {
+		return false
+	}
+	for _, c := range r.Run.Checks {
+		if c.Result != accepted && c.Result != notApplicable {
+			return false
+		}
+	}
+	return true
+}
+
+func (r record) releaseOutcome() string {
+	if r.Release == nil || !r.reportEligible() {
+		return incomplete
+	}
+	return r.Release.Outcome
+}
+
 func (s *session) beginReport(checks assessment) error {
-	if s.Status != accepted {
+	if !s.reportEligible() {
 		return errors.New("report requires accepted synthetic work")
 	}
 	if s.Release != nil {
@@ -84,7 +109,7 @@ func (s *session) beginReport(checks assessment) error {
 }
 
 func (s *session) beginFix() error {
-	if s.Status != accepted || s.Release == nil || s.Release.Stage != firstReview {
+	if !s.reportEligible() || s.Release == nil || s.Release.Stage != firstReview {
 		return errReviewLimit
 	}
 	s.Release.Stage = fixStage
@@ -109,7 +134,7 @@ type releaseCheck struct {
 }
 
 func (s *session) checkReport() (releaseCheck, error) {
-	if s.Status != accepted || s.Release == nil {
+	if !s.reportEligible() || s.Release == nil {
 		return releaseCheck{}, errors.New("report is not eligible for release")
 	}
 	dir, err := s.reportDir(false)

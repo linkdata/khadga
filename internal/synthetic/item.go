@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
-	"github.com/linkdata/khadga/internal/responses"
 )
 
 const (
@@ -58,7 +57,7 @@ type workers interface {
 }
 
 func (s *session) execute(ctx context.Context, w workers) (Result, error) {
-	err := s.run(ctx, w)
+	err := s.pauseOnFullDisk(s.run(ctx, w))
 	result := Result{Attempts: s.Attempts, Calls: s.Calls, Blocked: s.Status == blocked}
 	if err == nil || s.Status == paused || s.Status == stopped {
 		result.Progress = s.progress()
@@ -87,19 +86,29 @@ func (s *session) render() error {
 	return replaceFile(s.base, "progress.md", []byte(line))
 }
 
+func (s *session) block(reason string, failure error) error {
+	if s.Attempts > 0 {
+		s.Failure = operationalCause(failure)
+		s.Run.note(itemID, s.Failure)
+	}
+	return s.finish(blocked, reason, nil)
+}
+
 func (s *session) finish(status, reason string, cause error) error {
 	s.Status, s.Reason = status, reason
-	if status != accepted {
-		if status != paused || s.Release == nil {
+	if status == paused || status == stopped {
+		if status == stopped || s.Release == nil {
 			s.Accepted = ""
 		}
-		if s.Release != nil {
-			s.Release.reset()
+		cause = s.haltCase(status, reason, cause)
+	} else {
+		s.Run.Status, s.Run.Reason = running, ""
+		if status == blocked {
+			cause = errors.Join(cause, s.revokeRelease())
 		}
-		cause = errors.Join(cause, s.removeMarker())
-	}
-	if err := s.save(); err != nil {
-		return errors.Join(cause, err)
+		if err := s.save(); err != nil {
+			return errors.Join(cause, err)
+		}
 	}
 	return errors.Join(cause, s.render())
 }
@@ -107,10 +116,13 @@ func (s *session) finish(status, reason string, cause error) error {
 // Reconcile even terminal records. A successful write is never, by itself,
 // evidence that the worker finished or the independent check passed.
 func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
-	if s.Status != accepted || s.Release == nil || s.Release.Outcome == incomplete {
+	if s.releaseOutcome() == incomplete {
 		if err := s.removeMarker(); err != nil {
 			return true, err
 		}
+	}
+	if s.Run.Status != running && (s.Status == accepted || s.Status == blocked) {
+		return true, errors.New(s.Run.Reason)
 	}
 	if s.Status == stopped || (s.Status == paused && s.Reason == errCaseDeadline.Error() && !s.CaseDeadline.IsZero()) {
 		return true, errors.Join(errors.New(s.Reason), s.render())
@@ -119,13 +131,14 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 		return true, s.interrupt(ctx)
 	}
 	actual, err := w.inspect(ctx)
+	if status, reason := immediateFailure(err); status != "" {
+		return true, s.finish(status, reason, err)
+	}
 	switch {
 	case ctx.Err() != nil && s.Status != accepted && s.Status != blocked:
 		return true, s.interrupt(ctx)
 	case ctx.Err() != nil:
 		return true, errors.Join(ctx.Err(), s.removeMarker())
-	case errors.Is(err, errIsolation):
-		return true, s.finish(stopped, "sandbox failure", err)
 	case err != nil:
 		return true, s.finish(stopped, "invalid export inventory", err)
 	case s.Accepted != "" && actual != s.Accepted:
@@ -146,7 +159,11 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 	case s.Status == blocked:
 		return true, s.render()
 	case s.Attempts == limits.Attempts:
-		return true, s.finish(blocked, "last attempt interrupted", nil)
+		if s.Status == paused {
+			s.Failure = "interrupted"
+			return true, s.finish(blocked, "last attempt interrupted", nil)
+		}
+		return true, s.block("last attempt interrupted", errWorkerCrash)
 	}
 	return false, nil
 }
@@ -175,23 +192,25 @@ func (s *session) run(ctx context.Context, w workers) error {
 			return s.interrupt(ctx)
 		}
 		s.Status, s.Reason = running, ""
+		s.Run.Status, s.Run.Reason = running, ""
 		s.Attempts++
 		if err := s.save(); err != nil {
+			s.Attempts--
 			return err
 		}
 		err := w.attempt(ctx, task)
+		if status, reason := immediateFailure(err); status != "" {
+			return s.finish(status, reason, err)
+		}
 		if ctx.Err() != nil {
 			return s.interrupt(ctx)
-		}
-		if errors.Is(err, errIsolation) {
-			return s.finish(stopped, "sandbox failure", err)
 		}
 		actual, check := w.inspect(ctx)
+		if status, reason := immediateFailure(check); status != "" {
+			return s.finish(status, reason, check)
+		}
 		if ctx.Err() != nil {
 			return s.interrupt(ctx)
-		}
-		if errors.Is(check, errIsolation) {
-			return s.finish(stopped, "sandbox failure", check)
 		}
 		if check != nil {
 			return s.finish(stopped, "invalid export inventory", errors.Join(err, check))
@@ -213,9 +232,6 @@ func (s *session) run(ctx context.Context, w workers) error {
 		if actual != "" {
 			return s.finish(stopped, "unexpected export", errors.New("unexpected "+outputPath))
 		}
-		if errors.Is(failure, responses.ErrUnavailable) {
-			return s.finish(paused, failure.Error(), err)
-		}
 		// Keep untrusted stream data out of prompts and progress.
 		reason := "missing " + outputPath
 		if failure != nil {
@@ -224,7 +240,7 @@ func (s *session) run(ctx context.Context, w workers) error {
 			reason = "invalid model response"
 		}
 		if s.Attempts == limits.Attempts {
-			return s.finish(blocked, reason, nil)
+			return s.block(reason, err)
 		}
 		task = prompt + "\nPrevious attempt failed: " + reason + ". Correct this."
 	}

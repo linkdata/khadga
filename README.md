@@ -59,6 +59,28 @@ An uncertain write leaves the run `PAUSED` for inspection, even if the file
 looks complete. A changed or missing accepted export invalidates acceptance
 and leaves the run `STOPPED`. Neither condition triggers another write.
 
+## Case failure tests
+
+The private record tracks the case separately from the item and report.
+For example, `synthetic -omit` leaves `S.1` blocked after two attempts.
+The case is still `RUNNING` with one failure and the report is `INCOMPLETE`.
+The tests add read-only synthetic items to exercise the following rules.
+
+| Event | Supervisor action |
+|---|---|
+| An independent item exhausts its retry or time budget | Count its final operational cause once. A different cause starts a new count at one. Pause on the third consecutive failure with the same cause. |
+| An item passes, including on retry, or encounters an evidence gap | Clear the count and continue independent work. |
+| An item is N/A or skipped because a prerequisite failed | Leave the count unchanged. |
+| The model is unreachable or the disk fills up | Pause immediately. Inference timeouts instead use the ordinary retry and counting rules. |
+| An integrity or sandbox check fails | Stop immediately. |
+
+Restart checks the recorded items and export before continuing. Paused and
+stopped cases cannot release a report or keep `04_case/REPORT_DONE`.
+The disk tests inject `ENOSPC` after writing a partial export. If saving
+the pause also fails, the CLI reports the error on stderr. The earlier
+write intent survives, so restart rejects the partial file and leaves
+the run paused without repeating the write.
+
 ## Execution limits
 
 The supervisor records the effective limits and absolute deadlines in

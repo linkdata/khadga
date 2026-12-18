@@ -169,6 +169,7 @@ func TestCaseDeadlineCoversRelease(t *testing.T) {
 
 func TestReviewInterruptedAfterAcceptance(t *testing.T) {
 	s := reportSession(t, false)
+	checkPlan(t, s, []caseCheck{{ID: "S.2", DependsOn: itemID, Attempt: verifyFixture}}, running, 0)
 	root := s.root.Name()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -194,7 +195,7 @@ func TestReviewInterruptedAfterAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resumed.close()
-	if resumed.Status != accepted || resumed.Attempts != 1 || resumed.Accepted != pausedRecord.Accepted {
+	if resumed.Run.Status != running || resumed.Status != accepted || resumed.Attempts != 1 || resumed.Accepted != pausedRecord.Accepted {
 		t.Fatalf("restart lost verified item: %+v", resumed.record)
 	}
 	if err := resumed.reviewReport(t.Context(), verifyFixture); !errors.Is(err, errReviewLimit) {

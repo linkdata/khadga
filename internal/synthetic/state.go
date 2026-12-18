@@ -52,11 +52,13 @@ type record struct {
 	Calls    []Call    `json:"calls"`
 	Status   string    `json:"status"`
 	Reason   string    `json:"reason"`
+	Failure  string    `json:"failure,omitempty"`
 	Accepted string    `json:"accepted_sha256"`
 
 	CaseDeadline time.Time      `json:"case_deadline,omitzero"`
 	Limits       map[string]int `json:"limits,omitempty"`
 	Release      *releaseRecord `json:"release,omitempty"`
+	Run          caseState      `json:"run,omitzero"`
 }
 
 func revision(omit, heavy bool) string {
@@ -68,7 +70,7 @@ func revision(omit, heavy bool) string {
 }
 
 func (r record) valid(identity string) bool {
-	if r.Version != 2 || !r.validLimits() || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
+	if r.Version != 3 || !r.validLimits() || !r.validRun() || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
 		r.Deadline.IsZero() || r.Attempts < 0 || r.Attempts > limits.Attempts ||
 		r.Calls == nil || len(r.Calls) > 1 || len(r.Reason) > 256 || strings.ContainsAny(r.Reason, "\r\n") {
 		return false
@@ -115,7 +117,7 @@ func (r record) valid(identity string) bool {
 		return len(r.Calls) == 0 && r.Reason != ""
 	case paused:
 		if len(r.Calls) == 0 {
-			return r.Reason == "interrupted" || r.Reason == responses.ErrUnavailable.Error() ||
+			return r.Reason == "interrupted" || r.Reason == "disk full" || r.Reason == responses.ErrUnavailable.Error() ||
 				r.Reason == responses.ErrConnectionTimeout.Error() || r.Reason == errCaseDeadline.Error()
 		}
 		return r.Reason != ""
@@ -128,6 +130,7 @@ func (r record) valid(identity string) bool {
 
 type session struct {
 	root, base *os.File
+	saveRecord func(*os.File, string, []byte) error
 	record
 }
 
@@ -145,7 +148,7 @@ func openSession(path string, opt Options) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{root: root}
+	s := &session{root: root, saveRecord: replaceFile}
 	if err := s.prepare(opt); err != nil {
 		s.close()
 		return nil, err
@@ -179,6 +182,20 @@ func (s *session) prepare(opt Options) error {
 			if s.Release != nil {
 				// Old records cannot prove there is a correction left.
 				s.Release.Stage = finalReview
+			}
+		}
+		// Earlier records had only the S.1 decision.
+		if s.Version == 2 && s.Run.Status == "" && len(s.Run.Checks) == 0 && s.Failure == "" {
+			s.Version = 3
+			s.Run = caseState{Status: running}
+			switch s.Status {
+			case paused, stopped:
+				s.Run.Status, s.Run.Reason = s.Status, s.Reason
+			case blocked:
+				if s.Attempts > 0 {
+					s.Failure = legacyFailure(s.Reason)
+					s.Run.note(itemID, s.Failure)
+				}
 			}
 		}
 	} else {
@@ -218,7 +235,8 @@ func (s *session) prepare(opt Options) error {
 		return err
 	}
 	s.record = record{
-		Version: 2, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
+		Version: 3, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
+		Run:      caseState{Status: running},
 		Revision: revision(opt.Omit, opt.heavy),
 	}
 	s.startClocks(time.Now(), opt.heavy, opt.NoCaseDeadline)
@@ -233,5 +251,23 @@ func (s *session) save() error {
 	if len(data)+1 > maxRecordSize {
 		return errors.New("private run record exceeds recovery limit")
 	}
-	return replaceFile(s.root, "run.json", append(data, '\n'))
+	return s.saveRecord(s.root, "run.json", append(data, '\n'))
+}
+
+// Only old records need to recover a cause from a fixed supervisor message.
+func legacyFailure(reason string) string {
+	switch reason {
+	case "missing " + outputPath:
+		return "missing_export"
+	case "last attempt interrupted":
+		return "worker_crash"
+	case errItemDeadline.Error():
+		return "item_deadline"
+	}
+	for _, failure := range attemptFailures {
+		if failure.cause.Error() == reason {
+			return operationalCause(failure.cause)
+		}
+	}
+	return "invalid"
 }

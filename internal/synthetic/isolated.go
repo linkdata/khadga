@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"syscall"
 	"time"
 
 	"github.com/linkdata/khadga/internal/responses"
@@ -46,9 +47,15 @@ func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Han
 	if err != nil {
 		return err
 	}
+	return result.attemptError()
+}
+
+func (result event) attemptError() error {
 	switch result.Type {
 	case "answer":
 		return nil
+	case "disk_full":
+		return syscall.ENOSPC
 	case "invalid":
 		return errors.New("invalid model response")
 	default:
@@ -113,6 +120,11 @@ func (w *isolated) launch(ctx context.Context, t task, socket string) (event, er
 	}
 	// Never inspect the live paths until the entire sandbox has exited.
 	exitErr := <-exited
+	// Saving the intent or outcome may itself exhaust host storage.
+	// Cancellation of the waiting worker is then a consequence.
+	if errors.Is(protocolErr, syscall.ENOSPC) {
+		return event{}, protocolErr
+	}
 	if ctx.Err() != nil {
 		return event{}, ctx.Err()
 	}
@@ -141,30 +153,40 @@ func (s *session) events(a sandbox.Activity, r io.Reader, control io.Writer) (ev
 	if err := receive(in, &e); err != nil {
 		return event{}, err
 	}
+	var failed bool
 	if a == sandbox.Synthetic && e.Type == "intent" {
 		if err := s.intent(e.ID, e.Digest, e.Turn); err != nil {
 			return event{}, err
 		}
-		if err := send(control, event{Type: "recorded", ID: e.ID}); err != nil {
+		if err := send(control, writeStatus{Type: "recorded", ID: e.ID}); err != nil {
 			return event{}, err
 		}
-		var result event
+		var result writeStatus
 		if err := receive(in, &result); err != nil {
 			return event{}, err
 		}
-		if result != (event{Type: "written", ID: e.ID}) && result != (event{Type: "failed", ID: e.ID}) {
+		if result.ID != e.ID || (result.Type != "written" && result.Type != "failed") {
 			return event{}, errors.New("invalid write result")
 		}
 		if err := s.outcome(result.Type); err != nil {
 			return event{}, err
 		}
-		e = event{}
-		if err := receive(in, &e); err != nil {
+		failed = result.Type == "failed"
+		var terminal struct {
+			Type string `json:"type"`
+		}
+		if err := receive(in, &terminal); err != nil {
 			return event{}, err
 		}
+		e = event{Type: terminal.Type}
 	}
 	if a == sandbox.Synthetic {
-		if e.Type != "answer" && e.Type != "invalid" && failureCause(e.Type) == nil {
+		if failed {
+			// A failed write aborts the attempt, without another model turn.
+			if e.Type != "disk_full" && e.Type != "invalid" {
+				return event{}, errors.New("unexpected terminal event after failed write")
+			}
+		} else if e.Type != "answer" && e.Type != "invalid" && failureCause(e.Type) == nil {
 			return event{}, errors.New("unexpected terminal event")
 		}
 		if e != (event{Type: e.Type}) {

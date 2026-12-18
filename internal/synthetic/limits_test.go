@@ -183,6 +183,7 @@ func TestOldRunKeepsItemDeadline(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.Version, s.Status, s.Attempts = 1, running, 1
+		s.Run = caseState{}
 		s.CaseDeadline, s.Limits = time.Time{}, nil
 		if err := s.save(); err != nil {
 			t.Fatal(err)
@@ -194,7 +195,7 @@ func TestOldRunKeepsItemDeadline(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := saved(t, root)
-		if r.Version != 2 || r.Status != blocked || !r.Deadline.Equal(deadline) || !r.CaseDeadline.IsZero() || r.Reason != "item deadline expired" {
+		if r.Version != 3 || r.Status != blocked || !r.Deadline.Equal(deadline) || !r.CaseDeadline.IsZero() || r.Reason != "item deadline expired" {
 			t.Fatalf("unexpected migration: %+v", r)
 		}
 		r.Limits["item_seconds"] = 12 * 60 * 60

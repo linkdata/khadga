@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"syscall"
 
 	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/responses"
@@ -25,6 +26,12 @@ type event struct {
 	ID     string `json:"id,omitempty"`
 	Turn   int    `json:"turn,omitzero"`
 	Digest string `json:"sha256,omitempty"`
+}
+
+// Decode acknowledgements and write results with only their allowed fields.
+type writeStatus struct {
+	Type string `json:"type"`
+	ID   string `json:"id"`
 }
 
 func send(out io.Writer, v any) error {
@@ -80,20 +87,29 @@ func Worker(ctx context.Context) error {
 	}
 	defer closeRelay()
 	client := responses.New(sandbox.ModelURL, modelID, nil)
+	var writeErr error
 	err = agent.Attempt(ctx, client, t.Prompt, outputPath, func(call agent.Write) (string, error) {
 		intent := event{Type: "intent", ID: call.ID, Turn: call.Turn, Digest: digest([]byte(call.Content))}
 		if err := send(os.Stdout, intent); err != nil {
 			return "", err
 		}
 		// The host acknowledges only after syncing the intent to disk.
-		var ack event
-		if err := receive(in, &ack); err != nil || ack != (event{Type: "recorded", ID: call.ID}) {
+		var ack writeStatus
+		if err := receive(in, &ack); err != nil || ack != (writeStatus{Type: "recorded", ID: call.ID}) {
 			return "", errors.New("write intent not acknowledged")
 		}
-		if err := sandbox.Write(sandbox.Synthetic, call.Path, call.Content); err != nil {
-			return "", errors.Join(err, send(os.Stdout, event{Type: "failed", ID: call.ID}))
+		writeErr = sandbox.Write(sandbox.Synthetic, call.Path, call.Content)
+		if writeErr != nil {
+			return "", errors.Join(writeErr, send(os.Stdout, writeStatus{Type: "failed", ID: call.ID}))
 		}
-		return "written", send(os.Stdout, event{Type: "written", ID: call.ID})
+		return "written", send(os.Stdout, writeStatus{Type: "written", ID: call.ID})
 	})
-	return send(os.Stdout, event{Type: classifyAttempt(err).code})
+	return sendTerminal(os.Stdout, err, writeErr)
+}
+
+func sendTerminal(out io.Writer, attemptErr, writeErr error) error {
+	if errors.Is(writeErr, syscall.ENOSPC) {
+		return send(out, event{Type: "disk_full"})
+	}
+	return send(out, event{Type: classifyAttempt(attemptErr).code})
 }
