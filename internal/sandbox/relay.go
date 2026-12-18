@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -20,8 +21,6 @@ import (
 
 const (
 	SocketPath = "/run/model.sock"
-	modelAddr  = "127.0.0.1:11434"
-	ModelURL   = "http://" + modelAddr
 	modelPath  = "/v1/responses"
 )
 
@@ -59,19 +58,22 @@ func StartRelay(ctx context.Context, upstream string) (*Relay, error) {
 }
 
 // ServeRelay exposes the mounted socket on the worker's private loopback.
-func ServeRelay(ctx context.Context) (func(), error) {
+func ServeRelay(ctx context.Context, port int) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return "", nil, err
+	}
+	if port < 1 || port > 65535 {
+		return "", nil, errors.New("invalid relay port")
 	}
 	info, err := os.Lstat(SocketPath)
 	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return nil, errors.New("missing model relay socket")
+		return "", nil, errors.New("missing model relay socket")
 	}
-	listener, err := net.Listen("tcp4", modelAddr)
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	return serveRelay(ctx, listener, "unix", SocketPath, nil), nil
+	return "http://" + listener.Addr().String(), serveRelay(ctx, listener, "unix", SocketPath, nil), nil
 }
 
 func serveRelay(ctx context.Context, listener net.Listener, network, address string, cleanup func()) func() {

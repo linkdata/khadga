@@ -41,6 +41,11 @@ type Write struct {
 // The caller binds the write tool to the item's live output. A tool can
 // return an ordinary failure as text, or abort on an uncertain side effect.
 func Attempt(ctx context.Context, model Model, prompt, outputPath string, write func(Write) (string, error)) error {
+	return AttemptWithTurns(ctx, model, prompt, outputPath, limits.Turns, write)
+}
+
+// AttemptWithTurns uses the supervisor's turn budget for this attempt.
+func AttemptWithTurns(ctx context.Context, model Model, prompt, outputPath string, turns int, write func(Write) (string, error)) error {
 	task, err := json.Marshal(map[string]string{"role": "user", "content": prompt})
 	if err != nil {
 		return err
@@ -51,7 +56,7 @@ func Attempt(ctx context.Context, model Model, prompt, outputPath string, write 
 	var last Write
 	var lastResult string
 	var repeats int
-	for turn := range limits.Turns {
+	for turn := range turns {
 		if err := ctx.Err(); err != nil {
 			return err
 		}

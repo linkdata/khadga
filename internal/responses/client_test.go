@@ -158,6 +158,22 @@ func TestStreamDeadlines(t *testing.T) {
 	}
 }
 
+func TestFirstOutputOverride(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 250 * time.Millisecond
+		stream := timedStream{{time.Second, completedEvent(finalMessage)}}
+		client := NewWithFirstOutput("http://stub.invalid", "stub", stream, timeout)
+		standard := New("http://stub.invalid", "stub", stream)
+		start := time.Now()
+		if out, err := client.Turn(t.Context(), nil, nil); !errors.Is(err, ErrFirstOutput) || out != nil || time.Since(start) != timeout {
+			t.Fatalf("custom timeout: after %v got %s, %v", time.Since(start), out, err)
+		}
+		if out, err := standard.Turn(t.Context(), nil, nil); err != nil || len(out) != 1 {
+			t.Fatalf("default timeout: got %s, %v", out, err)
+		}
+	})
+}
+
 func TestFreshRequestTimers(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		client := New("http://stub.invalid", "stub", timedStream{{55 * time.Minute, completedEvent(finalMessage)}})

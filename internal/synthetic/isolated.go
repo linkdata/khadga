@@ -27,7 +27,7 @@ type isolated struct {
 // Each attempt gets its own loopback stub and two-hop relay. Neither is
 // started for validation or a restart with no model work remaining.
 func (w *isolated) attempt(ctx context.Context, prompt string) error {
-	return w.withStub(ctx, prompt, stub{omit: w.Omit})
+	return w.withStub(ctx, prompt, stub{omit: w.Omit, id: w.cfg.model.ID})
 }
 
 func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Handler) error {
@@ -43,7 +43,7 @@ func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Han
 		return errors.Join(errIsolation, err)
 	}
 	defer relay.Close()
-	result, err := w.launch(ctx, task{Activity: sandbox.Synthetic, Prompt: prompt}, relay.Socket)
+	result, err := w.launch(ctx, task{Activity: sandbox.Synthetic, Prompt: prompt, Model: &w.cfg.model}, relay.Socket)
 	if err != nil {
 		return err
 	}

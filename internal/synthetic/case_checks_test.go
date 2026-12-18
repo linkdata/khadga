@@ -300,7 +300,7 @@ func TestCasePauseOnRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := saved(t, s.root.Name())
-	if !r.valid(s.Case) || requests != 2 || r.Run.Count != 1 || r.Run.LastCounted != "S.3" {
+	if !r.valid(s.Case, s.cfg) || requests != 2 || r.Run.Count != 1 || r.Run.LastCounted != "S.3" {
 		t.Fatalf("replayed or counted an unavailable model: %d attempts, %+v", requests, r)
 	}
 }
@@ -325,7 +325,7 @@ func TestCaseBlockedExport(t *testing.T) {
 	checkPlan(t, s, plan[:1], running, 1)
 	checkPlan(t, s, plan, running, 0)
 	s.Run.Count++
-	if s.valid(s.Case) {
+	if s.valid(s.Case, s.cfg) {
 		t.Fatal("accepted a corrupted consecutive failure count")
 	}
 }

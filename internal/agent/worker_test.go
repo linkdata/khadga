@@ -136,6 +136,25 @@ func TestAttemptLimits(t *testing.T) {
 	}
 }
 
+func TestAttemptWithTurns(t *testing.T) {
+	var turns int
+	model := scripted(func() []jsontext.Value {
+		turns++
+		if turns == 1 {
+			return []jsontext.Value{call("one", args)}
+		}
+		return []jsontext.Value{jsontext.Value(answer)}
+	})
+	write := func(Write) (string, error) { return "ok", nil }
+	if err := AttemptWithTurns(t.Context(), model, "test", path, 1, write); !errors.Is(err, ErrTurnLimit) || turns != 1 {
+		t.Fatalf("one-turn budget: got %d turns, %v", turns, err)
+	}
+	turns = 0
+	if err := Attempt(t.Context(), model, "test", path, write); err != nil || turns != 2 {
+		t.Fatalf("default budget: got %d turns, %v", turns, err)
+	}
+}
+
 func TestRetryResetsAttemptLimits(t *testing.T) {
 	// Exhaust both budgets, then reuse the same IDs in a fresh attempt.
 	var turn, executed int

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/responses"
@@ -19,6 +20,16 @@ import (
 type task struct {
 	Activity sandbox.Activity `json:"activity"`
 	Prompt   string           `json:"prompt,omitempty"`
+	Model    *modelTask       `json:"model,omitempty"`
+}
+
+// Only the model worker receives these values. The relay always listens
+// on loopback inside the namespace, independent of the upstream host.
+type modelTask struct {
+	ID            string `json:"id"`
+	InnerPort     int    `json:"inner_port"`
+	FirstOutputNS int64  `json:"first_output_ns"`
+	Turns         int    `json:"turns"`
 }
 
 type event struct {
@@ -62,7 +73,16 @@ func Worker(ctx context.Context) error {
 	if err := receive(in, &t); err != nil {
 		return err
 	}
-	if t.Activity != sandbox.Synthetic && t.Activity != sandbox.Validate {
+	switch t.Activity {
+	case sandbox.Synthetic:
+		if t.Model == nil || t.Model.ID == "" || t.Model.FirstOutputNS <= 0 || t.Model.Turns < 1 {
+			return errors.New("missing or invalid model task")
+		}
+	case sandbox.Validate:
+		if t.Model != nil || t.Prompt != "" {
+			return errors.New("independent checks cannot receive model settings")
+		}
+	default:
 		return errors.New("unsupported task")
 	}
 	if err := sandbox.SelfTest(t.Activity, t.Activity == sandbox.Synthetic); err != nil {
@@ -81,14 +101,14 @@ func Worker(ctx context.Context) error {
 		return send(os.Stdout, event{Type: "inventory", Digest: hash})
 	}
 
-	closeRelay, err := sandbox.ServeRelay(ctx)
+	url, closeRelay, err := sandbox.ServeRelay(ctx, t.Model.InnerPort)
 	if err != nil {
 		return err
 	}
 	defer closeRelay()
-	client := responses.New(sandbox.ModelURL, modelID, nil)
+	client := responses.NewWithFirstOutput(url, t.Model.ID, nil, time.Duration(t.Model.FirstOutputNS))
 	var writeErr error
-	err = agent.Attempt(ctx, client, t.Prompt, outputPath, func(call agent.Write) (string, error) {
+	err = agent.AttemptWithTurns(ctx, client, t.Prompt, outputPath, t.Model.Turns, func(call agent.Write) (string, error) {
 		intent := event{Type: "intent", ID: call.ID, Turn: call.Turn, Digest: digest([]byte(call.Content))}
 		if err := send(os.Stdout, intent); err != nil {
 			return "", err

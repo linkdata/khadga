@@ -158,7 +158,7 @@ func TestCaseDeadlineCoversRelease(t *testing.T) {
 				}
 				r := saved(t, root)
 				if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) != 48*time.Hour || last != expire ||
-					r.Status != paused || r.Reason != "case deadline expired" || r.Accepted != digest([]byte(expected)) || !r.valid(s.Case) {
+					r.Status != paused || r.Reason != "case deadline expired" || r.Accepted != digest([]byte(expected)) || !r.valid(s.Case, s.cfg) {
 					t.Fatalf("expired in %s after %v: %+v, %v", last, time.Since(start), r, err)
 				}
 				assertIncomplete(t, root)

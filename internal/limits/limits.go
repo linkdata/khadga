@@ -30,17 +30,16 @@ const (
 )
 
 // Snapshot records the effective policy alongside the absolute deadlines.
-// Duration fields use seconds so the private run record is readable.
-func Snapshot(item, assessment time.Duration) map[string]int {
-	return map[string]int{
+// Preserve the original seconds fields for whole-second limits and
+// record finer overrides in nanoseconds without rounding.
+func Snapshot(item, assessment, firstOutput time.Duration, turns int) map[string]int {
+	m := map[string]int{
 		"connection_seconds":   int(Connection / time.Second),
-		"first_output_seconds": int(FirstOutput / time.Second),
 		"inactivity_seconds":   int(Inactivity / time.Second),
 		"command_seconds":      int(Command / time.Second),
 		"long_command_seconds": int(LongCommand / time.Second),
-		"item_seconds":         int(item / time.Second),
 		"case_seconds":         int(assessment / time.Second),
-		"turns":                Turns,
+		"turns":                turns,
 		"calls":                Calls,
 		"repeats":              Repeats,
 		"attempts":             Attempts,
@@ -52,4 +51,12 @@ func Snapshot(item, assessment time.Duration) map[string]int {
 		"context_capacity":     ContextCapacity,
 		"context_percent":      ContextPercent,
 	}
+	for key, d := range map[string]time.Duration{"first_output": firstOutput, "item": item} {
+		if d%time.Second == 0 {
+			m[key+"_seconds"] = int(d / time.Second)
+		} else {
+			m[key+"_ns"] = int(d)
+		}
+	}
+	return m
 }

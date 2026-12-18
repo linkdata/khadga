@@ -74,7 +74,7 @@ func TestDeadlineDuringRetry(t *testing.T) {
 				after := saved(t, root)
 				if errors.Is(err, context.DeadlineExceeded) != (tc.status == paused) || (err != nil && tc.status == blocked) ||
 					time.Since(start) != want || got.Attempts != 2 || requests.Load() != 2 || after.Status != tc.status || after.Reason != tc.reason ||
-					!after.Deadline.Equal(start.Add(tc.item)) || !after.CaseDeadline.Equal(s.CaseDeadline) || !after.validLimits() {
+					!after.Deadline.Equal(start.Add(tc.item)) || !after.CaseDeadline.Equal(s.CaseDeadline) || !after.validLimits(s.cfg) {
 					t.Fatalf("after %v: %+v, %v", time.Since(start), after, err)
 				}
 				missing(t, filepath.Join(root, "project"), outputPath)
@@ -169,7 +169,7 @@ func TestClockRecovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		r = saved(t, root)
-		if r.Status != accepted || r.Attempts != 2 || !r.CaseDeadline.IsZero() || !r.Deadline.Equal(deadline) || !r.validLimits() {
+		if r.Status != accepted || r.Attempts != 2 || !r.CaseDeadline.IsZero() || !r.Deadline.Equal(deadline) || !r.validLimits(s.cfg) {
 			t.Fatalf("unexpected resumed clocks: %+v", r)
 		}
 	})
@@ -199,7 +199,7 @@ func TestOldRunKeepsItemDeadline(t *testing.T) {
 			t.Fatalf("unexpected migration: %+v", r)
 		}
 		r.Limits["item_seconds"] = 12 * 60 * 60
-		if r.validLimits() {
+		if r.validLimits(s.cfg) {
 			t.Fatal("upgraded ordinary item from a modified limits snapshot")
 		}
 	})

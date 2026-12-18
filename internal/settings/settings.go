@@ -1,0 +1,219 @@
+// Package settings reads the supervisor's local settings. Workers never load
+// this file. The supervisor selects the fields needed for each task.
+package settings
+
+import (
+	"bytes"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/linkdata/khadga/internal/limits"
+)
+
+const (
+	localFile = ".config/khadga/local.json"
+	maxSize   = 1 << 20
+)
+
+type Settings struct {
+	Model struct {
+		Host      string `json:"host"`
+		Port      int    `json:"port"`
+		ID        string `json:"id"`
+		InnerPort int    `json:"inner_port"`
+	} `json:"model"`
+	Limits  Limits `json:"limits"`
+	Sandbox struct {
+		ReadOnlyMounts []string `json:"read_only_mounts"`
+	} `json:"sandbox"`
+}
+
+type Limits struct {
+	FirstOutput time.Duration `json:"first_output"`
+	Item        time.Duration `json:"item"`
+	Turns       int           `json:"turns"`
+}
+
+// Defaults leaves the required, host-specific values unset.
+func Defaults() Settings {
+	var s Settings
+	s.Model.InnerPort = 11434
+	s.Limits = Limits{FirstOutput: limits.FirstOutput, Item: limits.Item, Turns: limits.Turns}
+	return s
+}
+
+// Load reads one snapshot from a fixed location. A relative HOME must
+// never turn this into a search in the current project.
+func Load() (Settings, error) {
+	home, err := os.UserHomeDir()
+	if err != nil || !filepath.IsAbs(home) {
+		return Settings{}, errors.New("settings require an absolute HOME")
+	}
+	data, err := readLocal(home)
+	if err != nil {
+		return Settings{}, err
+	}
+	if len(data) > maxSize {
+		return Settings{}, errors.New("local.json exceeds 1 MiB")
+	}
+	if err := checkObject(data); err != nil {
+		return Settings{}, err
+	}
+	s := Defaults()
+	duration := json.UnmarshalFunc(func(raw []byte, out *time.Duration) error {
+		var text string
+		if err := json.Unmarshal(raw, &text); err != nil {
+			return err
+		}
+		d, err := time.ParseDuration(text)
+		*out = d
+		return err
+	})
+	if err := json.Unmarshal(data, &s, json.RejectUnknownMembers(true), json.WithUnmarshalers(duration)); err != nil {
+		// Avoid printing the offending value in a diagnostic.
+		if e, ok := errors.AsType[*json.SemanticError](err); ok {
+			switch {
+			case errors.Is(err, json.ErrUnknownName):
+				return Settings{}, fmt.Errorf("unknown settings field %q", field(e.JSONPointer))
+			case e.JSONPointer == "/limits/first_output" || e.JSONPointer == "/limits/item":
+				return Settings{}, fmt.Errorf("%s: expected a Go duration string such as 30s", field(e.JSONPointer))
+			default:
+				return Settings{}, fmt.Errorf("%q: wrong type or value out of range", field(e.JSONPointer))
+			}
+		}
+		return Settings{}, errors.New("invalid local.json")
+	}
+	if err := s.validate(filepath.Join(home, localFile)); err != nil {
+		return Settings{}, err
+	}
+	return s, nil
+}
+
+// Do not follow a link from the settings directory into a project.
+func readLocal(home string) ([]byte, error) {
+	f, err := os.OpenFile(home, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	for part := range strings.SplitSeq(localFile, "/") {
+		flags := syscall.O_NOFOLLOW | syscall.O_CLOEXEC | syscall.O_NONBLOCK
+		if part != "local.json" {
+			flags |= syscall.O_DIRECTORY
+		}
+		fd, err := syscall.Openat(int(f.Fd()), part, flags, 0)
+		f.Close()
+		if err != nil {
+			return nil, &os.PathError{Op: "open", Path: localFile, Err: err}
+		}
+		f = os.NewFile(uintptr(fd), part)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, errors.New("local.json must be a regular file")
+	}
+	return io.ReadAll(io.LimitReader(f, maxSize+1))
+}
+
+func field(ptr jsontext.Pointer) string {
+	return strings.Join(slices.Collect(ptr.Tokens()), ".")
+}
+
+// Scan the entire object before typed decoding. jsontext rejects duplicate
+// decoded names in every object, even under an unknown field. Reject null
+// explicitly since decoding it into a Go field would zero its default.
+func checkObject(data []byte) error {
+	d := jsontext.NewDecoder(bytes.NewReader(data))
+	if d.PeekKind() != '{' {
+		return errors.New("local.json must contain one JSON object")
+	}
+	for {
+		token, err := d.ReadToken()
+		if err != nil {
+			if e, ok := errors.AsType[*jsontext.SyntacticError](err); ok {
+				if errors.Is(e, jsontext.ErrDuplicateName) {
+					return fmt.Errorf("duplicate settings field %q", field(e.JSONPointer))
+				}
+				return fmt.Errorf("invalid JSON at %q near byte %d", field(e.JSONPointer), e.ByteOffset)
+			}
+			return errors.New("invalid local.json")
+		}
+		if token.Kind() == 'n' {
+			return fmt.Errorf("%q: null is not permitted", field(d.StackPointer()))
+		}
+		if d.StackDepth() == 0 {
+			break
+		}
+	}
+	if _, err := d.ReadToken(); err != io.EOF {
+		return errors.New("unexpected data after the settings object")
+	}
+	return nil
+}
+
+func (s Settings) validate(path string) error {
+	switch {
+	case !validHost(s.Model.Host):
+		return errors.New("model.host: required hostname or IP address")
+	case s.Model.Port < 1 || s.Model.Port > 65535:
+		return errors.New("model.port: required integer from 1 to 65535")
+	case strings.TrimSpace(s.Model.ID) == "" || strings.ContainsRune(s.Model.ID, 0):
+		return errors.New("model.id: required nonblank model identifier")
+	// Even a fully escaped identifier must fit the bounded worker task.
+	case len(s.Model.ID) > 512:
+		return errors.New("model.id: exceeds 512 bytes")
+	case s.Model.InnerPort < 1 || s.Model.InnerPort > 65535:
+		return errors.New("model.inner_port: expected 1 to 65535")
+	case s.Limits.FirstOutput <= 0:
+		return errors.New("limits.first_output: expected a positive duration")
+	case s.Limits.Item <= 0:
+		return errors.New("limits.item: expected a positive duration")
+	case s.Limits.Turns < 1:
+		return errors.New("limits.turns: expected a positive integer")
+	}
+	for i, mount := range s.Sandbox.ReadOnlyMounts {
+		if !filepath.IsAbs(mount) || filepath.Clean(mount) != mount || strings.ContainsRune(mount, 0) {
+			return fmt.Errorf("sandbox.read_only_mounts[%d]: expected a clean absolute path", i)
+		}
+		if mount == "/" || path == mount || strings.HasPrefix(path, mount+"/") {
+			return fmt.Errorf("sandbox.read_only_mounts[%d]: would expose local.json", i)
+		}
+	}
+	return nil
+}
+
+// Keep addresses separate from schemes, port numbers, paths and credentials.
+// Validation does not resolve names or open a network connection.
+func validHost(host string) bool {
+	if addr, err := netip.ParseAddr(host); err == nil {
+		return addr.Zone() == ""
+	}
+	host = strings.TrimSuffix(host, ".")
+	if len(host) > 253 || strings.Trim(host, "0123456789.") == "" {
+		return false
+	}
+	for label := range strings.SplitSeq(host, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range label {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}

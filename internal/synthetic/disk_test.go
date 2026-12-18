@@ -118,7 +118,7 @@ func TestDiskFullReservingAttempt(t *testing.T) {
 				err = s.runChecks(t.Context(), []caseCheck{{ID: id, Attempt: unexpectedCheck(t)}}, false)
 			}
 			r := saved(t, s.root.Name())
-			if !errors.Is(err, syscall.ENOSPC) || !r.valid(s.Case) || r.Run.Status != paused || r.Run.Count != 0 ||
+			if !errors.Is(err, syscall.ENOSPC) || !r.valid(s.Case, s.cfg) || r.Run.Status != paused || r.Run.Count != 0 ||
 				len(r.Run.Checks) != 0 || (id == itemID && r.Attempts != 0) {
 				t.Fatalf("spent an attempt without launching a worker: %+v, %v", r, err)
 			}

@@ -333,7 +333,7 @@ func (s *session) pauseChecks(ctx context.Context) error {
 
 func (s *session) attemptCheck(parent context.Context, rec *checkRecord, attempt func(context.Context) error) error {
 	if rec.Deadline.IsZero() {
-		rec.Deadline = time.Now().Add(limits.Item)
+		rec.Deadline = time.Now().Add(s.cfg.item)
 	}
 	ctx, cancel := context.WithDeadlineCause(parent, rec.Deadline, errItemDeadline)
 	defer cancel()

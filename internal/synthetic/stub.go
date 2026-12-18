@@ -18,9 +18,15 @@ const (
 )
 
 // Both scenarios claim success. Only one supplies the requested export.
-type stub struct{ omit bool }
+type stub struct {
+	omit bool
+	id   string
+}
 
 func (s stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.id == "" {
+		s.id = modelID
+	}
 	var req struct {
 		Model  string           `json:"model"`
 		Input  []jsontext.Value `json:"input"`
@@ -30,7 +36,7 @@ func (s stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/responses" ||
 		r.Header.Get("Authorization") != "" || r.Header.Get("Content-Type") != "application/json" ||
 		json.UnmarshalRead(http.MaxBytesReader(w, r.Body, limits.ContextCapacity), &req) != nil ||
-		req.Model != modelID || !req.Stream || req.Store == nil || *req.Store {
+		req.Model != s.id || !req.Stream || req.Store == nil || *req.Store {
 		http.Error(w, "expected a keyless streamed Responses request", http.StatusBadRequest)
 		return
 	}

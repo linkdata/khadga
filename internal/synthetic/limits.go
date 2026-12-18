@@ -9,6 +9,7 @@ import (
 	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/responses"
+	"github.com/linkdata/khadga/internal/settings"
 )
 
 var (
@@ -16,10 +17,29 @@ var (
 	errCaseDeadline = errors.New("case deadline expired")
 )
 
+// Keep only the settings used by the stub scenario. In particular, the
+// upstream address and requested host mounts never enter a synthetic run.
+type runConfig struct {
+	model modelTask
+	item  time.Duration
+}
+
+func (opt Options) config() runConfig {
+	s := settings.Defaults()
+	s.Model.ID = modelID
+	if opt.Settings != nil {
+		s = *opt.Settings
+	}
+	return runConfig{
+		model: modelTask{ID: s.Model.ID, InnerPort: s.Model.InnerPort, FirstOutputNS: int64(s.Limits.FirstOutput), Turns: s.Limits.Turns},
+		item:  s.Limits.Item,
+	}
+}
+
 // Only the trusted item definition may select a heavy item. The operator
 // can disable the case clock independently of the bounded item clock.
-func durations(heavy, noCase bool) (time.Duration, time.Duration) {
-	item, assessment := limits.Item, limits.Case
+func (cfg runConfig) durations(heavy, noCase bool) (time.Duration, time.Duration) {
+	item, assessment := cfg.item, limits.Case
 	if heavy {
 		item = limits.HeavyItem
 	}
@@ -29,19 +49,23 @@ func durations(heavy, noCase bool) (time.Duration, time.Duration) {
 	return item, assessment
 }
 
-func (r *record) startClocks(start time.Time, heavy, noCase bool) {
-	item, assessment := durations(heavy, noCase)
+func (s *session) startClocks(start time.Time, heavy, noCase bool) {
+	item, assessment := s.cfg.durations(heavy, noCase)
 	if assessment != 0 {
-		r.CaseDeadline = start.Add(assessment)
+		s.CaseDeadline = start.Add(assessment)
 	}
-	r.Deadline = start.Add(item)
-	r.Limits = limits.Snapshot(item, assessment)
+	s.Deadline = start.Add(item)
+	s.Limits = s.cfg.snapshot(item, assessment)
 }
 
-func (r record) validLimits() bool {
-	heavy := r.Revision == revision(r.Omit, true)
-	item, assessment := durations(heavy, r.CaseDeadline.IsZero())
-	return (heavy || r.Revision == revision(r.Omit, false)) && maps.Equal(r.Limits, limits.Snapshot(item, assessment))
+func (cfg runConfig) snapshot(item, assessment time.Duration) map[string]int {
+	return limits.Snapshot(item, assessment, time.Duration(cfg.model.FirstOutputNS), cfg.model.Turns)
+}
+
+func (r record) validLimits(cfg runConfig) bool {
+	heavy := r.Revision == cfg.revision(r.Omit, true)
+	item, assessment := cfg.durations(heavy, r.CaseDeadline.IsZero())
+	return (heavy || r.Revision == cfg.revision(r.Omit, false)) && maps.Equal(r.Limits, cfg.snapshot(item, assessment))
 }
 
 // The same absolute deadline covers preparation, both attempts and checks.

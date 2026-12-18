@@ -61,16 +61,20 @@ type record struct {
 	Run          caseState      `json:"run,omitzero"`
 }
 
-func revision(omit, heavy bool) string {
+func (cfg runConfig) revision(omit, heavy bool) string {
 	input := fmt.Sprintf("%s\x00%s\x00%s\x00%t", prompt, outputPath, expected, omit)
 	if heavy {
 		input += "\x00heavy"
 	}
+	// Preserve existing revisions for the original synthetic defaults.
+	if cfg != (Options{}).config() {
+		input += fmt.Sprintf("\x00%s\x00%d\x00%d\x00%d\x00%d", cfg.model.ID, cfg.model.InnerPort, cfg.model.FirstOutputNS, cfg.model.Turns, cfg.item)
+	}
 	return digest([]byte(input))
 }
 
-func (r record) valid(identity string) bool {
-	if r.Version != 3 || !r.validLimits() || !r.validRun() || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
+func (r record) valid(identity string, cfg runConfig) bool {
+	if r.Version != 3 || !r.validLimits(cfg) || !r.validRun() || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
 		r.Deadline.IsZero() || r.Attempts < 0 || r.Attempts > limits.Attempts ||
 		r.Calls == nil || len(r.Calls) > 1 || len(r.Reason) > 256 || strings.ContainsAny(r.Reason, "\r\n") {
 		return false
@@ -82,7 +86,7 @@ func (r record) valid(identity string) bool {
 	if len(r.Calls) == 1 {
 		c := r.Calls[0]
 		_, err := hex.DecodeString(c.Digest)
-		if c.Attempt != r.Attempts || c.Turn < 1 || c.Turn > limits.Turns || strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 ||
+		if c.Attempt != r.Attempts || c.Turn < 1 || c.Turn > cfg.model.Turns || strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 ||
 			c.Path != outputPath || len(c.Digest) != 64 || err != nil || c.Started.IsZero() || c.ElapsedNS < 0 {
 			return false
 		}
@@ -129,6 +133,7 @@ func (r record) valid(identity string) bool {
 }
 
 type session struct {
+	cfg        runConfig
 	root, base *os.File
 	saveRecord func(*os.File, string, []byte) error
 	record
@@ -148,7 +153,7 @@ func openSession(path string, opt Options) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{root: root, saveRecord: replaceFile}
+	s := &session{root: root, saveRecord: replaceFile, cfg: opt.config()}
 	if err := s.prepare(opt); err != nil {
 		s.close()
 		return nil, err
@@ -178,7 +183,7 @@ func (s *session) prepare(opt Options) error {
 		// Version 1 had a fixed four-hour item and no case clock.
 		if s.Version == 1 && s.Limits == nil && s.CaseDeadline.IsZero() {
 			s.Version = 2
-			s.Limits = limits.Snapshot(limits.Item, 0)
+			s.Limits = (Options{}).config().snapshot(limits.Item, 0)
 			if s.Release != nil {
 				// Old records cannot prove there is a correction left.
 				s.Release.Stage = finalReview
@@ -220,8 +225,8 @@ func (s *session) prepare(opt Options) error {
 	stat := info.Sys().(*syscall.Stat_t)
 	identity := fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
 	if opt.Resume {
-		if !s.valid(identity) {
-			return errors.New("inconsistent run record, case identity or input revision")
+		if !s.valid(identity, s.cfg) {
+			return errors.New("inconsistent run record, case identity or input revision (resume requires matching settings)")
 		}
 		if opt.NoCaseDeadline && !s.CaseDeadline.IsZero() {
 			s.CaseDeadline = time.Time{}
@@ -237,7 +242,7 @@ func (s *session) prepare(opt Options) error {
 	s.record = record{
 		Version: 3, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
 		Run:      caseState{Status: running},
-		Revision: revision(opt.Omit, opt.heavy),
+		Revision: s.cfg.revision(opt.Omit, opt.heavy),
 	}
 	s.startClocks(time.Now(), opt.heavy, opt.NoCaseDeadline)
 	return dir.Close()

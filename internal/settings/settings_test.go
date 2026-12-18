@@ -1,0 +1,168 @@
+package settings
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func writeSettings(t *testing.T, data string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	path := filepath.Join(home, ".config/khadga/local.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestDefaultsAndOverrides(t *testing.T) {
+	const minimal = `{"model":{"host":"stub.invalid","port":1,"id":"synthetic"}}`
+	writeSettings(t, minimal)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Model.Host != "stub.invalid" || cfg.Model.Port != 1 || cfg.Model.ID != "synthetic" ||
+		cfg.Model.InnerPort != 11434 || cfg.Limits != (Limits{FirstOutput: time.Hour, Item: 4 * time.Hour, Turns: 32}) ||
+		len(cfg.Sandbox.ReadOnlyMounts) != 0 {
+		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+	t.Run("all", func(t *testing.T) {
+		writeSettings(t, `{
+			"model": {"host":"::1", "port":65535, "id":"a/b", "inner_port":1},
+			"limits": {"first_output":"250ms", "item":"1h15m", "turns":45},
+			"sandbox": {"read_only_mounts":["/srv/reference", "/srv/read only"]}
+		}`)
+		got, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Model.Host != "::1" || got.Model.Port != 65535 || got.Model.ID != "a/b" ||
+			got.Model.InnerPort != 1 || got.Limits != (Limits{FirstOutput: 250 * time.Millisecond, Item: 75 * time.Minute, Turns: 45}) ||
+			!slices.Equal(got.Sandbox.ReadOnlyMounts, []string{"/srv/reference", "/srv/read only"}) {
+			t.Fatalf("unexpected overrides: %+v", got)
+		}
+	})
+	t.Run("partial", func(t *testing.T) {
+		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","inner_port":65535},"limits":{"turns":1}}`)
+		got, err := Load()
+		want := cfg.Limits
+		want.Turns = 1
+		if err != nil || got.Model.InnerPort != 65535 || got.Limits != want {
+			t.Fatalf("partial override lost defaults: %+v, %v", got, err)
+		}
+	})
+}
+
+func TestOnlyHostJSON(t *testing.T) {
+	project := t.TempDir()
+	t.Chdir(project)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, ".config"))
+	t.Setenv("MODEL_NAME", "expanded")
+	const literal = "$(touch executed) `touch executed` ${MODEL_NAME}"
+	path := writeSettings(t, fmt.Sprintf(`{"model":{"host":"stub.invalid","port":1234,"id":%q},
+		"sandbox":{"read_only_mounts":[%q]}}`, literal, "/srv/"+literal))
+	// The legacy file would run a command if sourced. Project settings
+	// are valid so a fallback would otherwise appear to work.
+	for _, name := range []string{
+		"local.json", ".config/khadga/local.json", ".khadga/local.json", "local.conf",
+		filepath.Join(filepath.Dir(path), "local.conf"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
+			t.Fatal(err)
+		}
+		data := `{"model":{"host":"project.invalid","port":1234,"id":"project"}}`
+		if filepath.Ext(name) == ".conf" {
+			data = "touch executed\n"
+		}
+		if err := os.WriteFile(name, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := Load()
+	if err != nil || got.Model.ID != literal || !slices.Equal(got.Sandbox.ReadOnlyMounts, []string{"/srv/" + literal}) {
+		t.Fatalf("settings were replaced or expanded: %+v, %v", got, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing local.json without fallback: %v", err)
+	}
+	for _, home := range []string{"", "."} {
+		t.Setenv("HOME", home)
+		if _, err := Load(); err == nil {
+			t.Fatal("looked up settings in the project")
+		}
+	}
+	if _, err := os.Stat("executed"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ran a command while loading settings: %v", err)
+	}
+}
+
+func TestProtectHostSettings(t *testing.T) {
+	path := writeSettings(t, "")
+	for _, mount := range []string{path, filepath.Dir(path), os.Getenv("HOME"), "/", "/srv/../data"} {
+		data := fmt.Sprintf(`{"model":{"host":"stub.invalid","port":1234,"id":"fixture"},
+			"sandbox":{"read_only_mounts":[%q]}}`, mount)
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "read_only_mounts") {
+			t.Fatalf("unsafe mount accepted: %v", err)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "project.json")
+	if err := os.WriteFile(other, []byte(`{"model":{"host":"stub.invalid","port":8080,"id":"stub"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("followed a settings symlink")
+	}
+}
+
+func TestSettingsDirectoryLink(t *testing.T) {
+	project, home := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.Mkdir(filepath.Join(home, ".config"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(project, filepath.Join(home, ".config/khadga")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(project, "local.json"), []byte(`{"model":{"host":"stub.invalid","port":8080,"id":"stub"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil {
+		t.Fatal("loaded settings through a link into a project")
+	}
+}
+
+func TestSettingsSizeAndDiagnostics(t *testing.T) {
+	path := writeSettings(t, strings.Repeat(" ", maxSize+1))
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "1 MiB") {
+		t.Fatalf("expected size diagnostic, got %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"limits":{"item":"private-detail"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(); err == nil || strings.Contains(err.Error(), "private-detail") || !strings.Contains(err.Error(), "limits.item") {
+		t.Fatal("invalid duration must identify the field without printing the value")
+	}
+}

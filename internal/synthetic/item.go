@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/settings"
 )
 
 const (
@@ -24,7 +25,8 @@ const (
 
 type Options struct {
 	Omit, Resume, NoCaseDeadline bool
-	heavy                        bool // reserved for trusted synthetic fixtures
+	Settings                     *settings.Settings // optional, validated once by the supervisor
+	heavy                        bool               // reserved for trusted synthetic fixtures
 }
 
 type Result struct {
@@ -35,7 +37,7 @@ type Result struct {
 }
 
 // Run accepts only a fresh private directory or an existing synthetic run.
-// Resume restores the original stub scenario from the private record.
+// Resume restores the original stub scenario and checks the supplied settings.
 func Run(ctx context.Context, root string, opt Options) (Result, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -250,7 +252,7 @@ func (s *session) run(ctx context.Context, w workers) error {
 // command to run. The acknowledgement follows the durable record.
 func (s *session) intent(id, hash string, turn int) error {
 	_, err := hex.DecodeString(hash)
-	if len(s.Calls) != 0 || err != nil || len(hash) != 64 || strings.TrimSpace(id) == "" || len(id) > 256 || turn < 1 || turn > limits.Turns {
+	if len(s.Calls) != 0 || err != nil || len(hash) != 64 || strings.TrimSpace(id) == "" || len(id) > 256 || turn < 1 || turn > s.cfg.model.Turns {
 		return errors.New("invalid or duplicate write intent")
 	}
 	s.Calls = []Call{{

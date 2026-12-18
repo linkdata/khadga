@@ -29,12 +29,18 @@ type Client struct {
 	httpClient      *http.Client
 	endpoint        string
 	model           string
+	firstOutput     time.Duration
 	contextCapacity int
 }
 
 // New uses a direct connection to the relay. Tests can pass the transport
 // of an in-memory httptest server instead.
 func New(baseURL, model string, transport http.RoundTripper) *Client {
+	return NewWithFirstOutput(baseURL, model, transport, limits.FirstOutput)
+}
+
+// NewWithFirstOutput sets the first-output timeout for each request.
+func NewWithFirstOutput(baseURL, model string, transport http.RoundTripper, firstOutput time.Duration) *Client {
 	if transport == nil {
 		transport = relayTransport(new(net.Dialer).DialContext)
 	}
@@ -45,6 +51,7 @@ func New(baseURL, model string, transport http.RoundTripper) *Client {
 		},
 		endpoint:        baseURL + "/v1/responses",
 		model:           model,
+		firstOutput:     firstOutput,
 		contextCapacity: limits.ContextCapacity,
 	}
 }
@@ -88,7 +95,7 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 
 	// Headers and keepalives cannot extend prefill. Both timers live only
 	// for this request, inside the caller's overall item deadline.
-	timer := time.AfterFunc(limits.FirstOutput, func() { cancel(ErrFirstOutput) })
+	timer := time.AfterFunc(c.firstOutput, func() { cancel(ErrFirstOutput) })
 	defer func() { timer.Stop() }()
 	progress := func() {
 		if !timer.Stop() {

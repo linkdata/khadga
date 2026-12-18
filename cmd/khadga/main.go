@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/linkdata/khadga/internal/settings"
 	"github.com/linkdata/khadga/internal/synthetic"
 )
 
@@ -24,14 +25,29 @@ func run(args []string) int {
 		return 0
 	}
 	flags := flag.NewFlagSet("synthetic", flag.ContinueOnError)
+	useSettings := flags.Bool("settings", false, "apply local settings to the stub run")
 	omit := flags.Bool("omit", false, "omit the export on both attempts")
 	keep := flags.Bool("keep", false, "keep a new synthetic scratch directory")
 	noCaseDeadline := flags.Bool("no-case-deadline", false, "disable only the 48-hour case deadline")
 	resume := flags.String("resume", "", "reconcile an existing synthetic run")
-	if len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
-		(*resume != "" && (*keep || *omit)) {
-		fmt.Fprintln(os.Stderr, "usage: khadga synthetic [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
+	check := len(args) == 1 && args[0] == "check-settings"
+	if !check && (len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
+		(*resume != "" && (*keep || *omit))) {
+		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
 		return 2
+	}
+	opt := synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline}
+	if check || *useSettings {
+		cfg, err := settings.Load()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "khadga:", err)
+			return 1
+		}
+		if check {
+			fmt.Println("Settings valid")
+			return 0
+		}
+		opt.Settings = &cfg
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -49,7 +65,7 @@ func run(args []string) int {
 			defer os.RemoveAll(root)
 		}
 	}
-	result, err := synthetic.Run(ctx, root, synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline})
+	result, err := synthetic.Run(ctx, root, opt)
 	if result.Progress != "" {
 		fmt.Printf("%s\nattempts=%d calls=%d\n", result.Progress, result.Attempts, len(result.Calls))
 	}
