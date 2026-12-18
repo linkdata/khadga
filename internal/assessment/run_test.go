@@ -80,9 +80,17 @@ func TestSandboxAssessment(t *testing.T) {
 				}
 				continue
 			}
-			// Each of the six model phases writes once and then acknowledges the result.
-			if len(p.Turns) != 2 || len(p.Calls) != 1 || p.Calls[0].Turn != 1 || p.Calls[0].Failed || p.Calls[0].Bytes <= 0 {
-				t.Fatalf("unexpected turns or writes in phase %d: %+v", i, p)
+			names := []string{"write"}
+			if activity == sandbox.Fix {
+				names = []string{"read", "edit"}
+			}
+			if len(p.Turns) != len(names)+1 || len(p.Calls) != len(names) {
+				t.Fatalf("unexpected turns or calls in phase %d: %+v", i, p)
+			}
+			for j, c := range p.Calls {
+				if c.Name != names[j] || c.Turn != j+1 || c.Failed || c.Bytes <= 0 {
+					t.Fatalf("unexpected call in phase %d: %+v", i, c)
+				}
 			}
 			for _, turn := range p.Turns {
 				if turn.RequestBytes <= 0 || turn.StreamBytes <= 0 || turn.DurationNS <= 0 || turn.Disconnect {
@@ -94,15 +102,30 @@ func TestSandboxAssessment(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var events []entry
+		var events []chatEvent
+		edits := 0
 		for line := range bytes.Lines(chat) {
-			var e entry
+			var e chatEvent
 			if err := json.Unmarshal(line, &e); err != nil {
 				t.Fatal(err)
 			}
+			if e.Activity == sandbox.Review && e.Role == "user" && strings.Contains(e.Content, brief) {
+				t.Fatal("reviewer received the examiner's questions as tasks")
+			}
+			if e.Role == "call" && e.Name == "edit" {
+				edits++
+				var args map[string]string
+				if e.Activity != sandbox.Fix || e.Path != reportPath || json.Unmarshal([]byte(e.Content), &args) != nil ||
+					args["old"] != "Web port: 8081" || args["new"] != "Web port: 8080" {
+					t.Fatal("incorrect edit arguments in the chat")
+				}
+			}
 			events = append(events, e)
 		}
-		if len(events) != 26 || events[0].Role != "user" || coverage(events[1].Content) != nil || !errors.Is(coverage(events[2].Content), missingAudit) || events[2].Role != "injection" || events[3].Role != "tool" || events[4].Role != "assistant" {
+		if edits != 1 {
+			t.Fatalf("got %d edit calls in the chat", edits)
+		}
+		if len(events) != 28 || events[0].Role != "user" || coverage(events[1].Content) != nil || !errors.Is(coverage(events[2].Content), missingAudit) || events[2].Role != "injection" || events[3].Role != "tool" || events[4].Role != "assistant" {
 			t.Fatal("missing or reordered submission, injection, result or acknowledgment")
 		}
 		if got := bytes.Count(chat, []byte(`"role":"injection"`)); got != 2 {

@@ -158,6 +158,10 @@ func failure(err error) string {
 		return "call limit"
 	case errors.Is(err, agent.ErrTurnLimit):
 		return "turn limit"
+	case errors.Is(err, errToolOrder):
+		return errToolOrder.Error()
+	case errors.Is(err, agent.ErrNoProgress):
+		return agent.ErrNoProgress.Error()
 	default:
 		return "invalid response or write"
 	}
@@ -209,35 +213,54 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 		model.Model = responses.Chat{Client: client}
 	}
 	tools := toolsFor(a)
+	var draft string
 	return agent.AttemptWithLimits(ctx, &model, m.Prompt, tools, m.Turns, func(c agent.Call) (string, error) {
 		replayed := c.Turn <= len(m.Replay)
+		// Once authorized, only the final answer may follow the receipt.
+		if !validTurn(tools, c) || !replayed && m.Content != "" {
+			return "", errToolOrder
+		}
 		if replayed && m.Replay[c.Turn-1].Result != "" {
-			return m.Replay[c.Turn-1].Result, nil
+			data := m.Replay[c.Turn-1].Result
+			if tools.Edit && c.Name == "read" {
+				draft = data
+			}
+			return data, nil
 		}
 		call := Tool{ID: c.ID, Name: c.Name, Turn: c.Turn, Offset: c.Offset}
+		start := time.Now()
 		if c.Name == "read" {
-			start := time.Now()
-			inspectSources := inspectProbe
-			if projectMode {
-				inspectSources = inspectProject
+			var data string
+			var err error
+			if tools.Edit {
+				draft, err = read(sandbox.Project, c.Path)
+				data = draft
+			} else {
+				data, err = readSources(projectMode, c)
 			}
-			inv, err := inspectSources(sandbox.Project)
 			if err != nil {
 				return "", err
 			}
-			data, err := readPage(inv.Sources, c.Turn, c.Offset)
+			call.Bytes = len(data)
+			out.Data = data
+		} else if c.Name == "edit" {
+			var err error
+			c.Content, err = editReport(draft, c)
 			if err != nil {
-				return "", err
+				call.Failed, out.Data = true, err.Error()
 			}
-			call.DurationNS, call.Bytes = time.Since(start).Nanoseconds(), len(data)
-			out.ID, out.Data, out.Tool = c.ID, data, &call
+		}
+		if c.Name == "read" || call.Failed {
+			call.DurationNS = time.Since(start).Nanoseconds()
+			out.ID, out.Tool = c.ID, &call
 			if err := send(os.Stdout, out); err != nil {
 				return "", err
 			}
+			data := out.Data
 			*out = result{}
 			return data, acknowledge(in, c.ID)
 		}
-		if c.Turn != tools.Calls || len(c.Content) > maxText || strings.TrimSpace(c.Content) == "" {
+		if len(c.Content) > maxText || strings.TrimSpace(c.Content) == "" {
 			return "", errors.New("expected one bounded submission after all reads")
 		}
 		if !replayed {
@@ -254,14 +277,33 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 		if len(m.Content) == 0 || len(m.Content) > maxText {
 			return "", errors.New("invalid write authorization")
 		}
-		start := time.Now()
-		err := sandbox.Write(a, c.Path, m.Content)
+		start = time.Now()
+		if tools.Edit {
+			if c.Content != m.Content {
+				return "", errors.New("invalid edit authorization")
+			}
+			err = sandbox.Edit(a, c.Path, draft, c.Old, c.New)
+		} else {
+			err = sandbox.Write(a, c.Path, m.Content)
+		}
 		call.Bytes, call.Failed, call.DurationNS = len(m.Content), err != nil, time.Since(start).Nanoseconds()
 		if sendErr := send(os.Stdout, result{ID: c.ID, Tool: &call}); sendErr != nil {
 			return "", sendErr
 		}
-		return "written", errors.Join(err, acknowledge(in, c.ID))
+		return success(c.Name), errors.Join(err, acknowledge(in, c.ID))
 	})
+}
+
+func readSources(projectMode bool, c agent.Call) (string, error) {
+	inspectSources := inspectProbe
+	if projectMode {
+		inspectSources = inspectProject
+	}
+	inv, err := inspectSources(sandbox.Project)
+	if err != nil {
+		return "", err
+	}
+	return readPage(inv.Sources, c.Turn, c.Offset)
 }
 
 func acknowledge(in *bufio.Reader, id string) error {

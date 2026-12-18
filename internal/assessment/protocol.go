@@ -164,13 +164,13 @@ func (x exchange) proposal(n int, a sandbox.Activity, seen map[string]bool) (age
 	}
 	call := calls[0]
 	call.Turn = len(seen)
-	if call.Turn < tools.Calls {
-		if call.Name != "read" {
-			return agent.Call{}, false, errors.New("missing required read")
-		}
+	if !validTurn(tools, call) {
+		return agent.Call{}, false, errToolOrder
+	}
+	if call.Name != "write" {
 		return call, false, nil
 	}
-	if call.Name != "write" || len(call.Content) > maxText || strings.TrimSpace(call.Content) == "" {
+	if len(call.Content) > maxText || strings.TrimSpace(call.Content) == "" {
 		return agent.Call{}, false, errors.New("invalid write intent")
 	}
 	var planted bool
@@ -192,8 +192,8 @@ func (s *run) checkpoint(r result) (string, error) {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
 	if current.Outcome == "pending" {
-		if r.Tool == nil || current.ID != r.ID || r.Tool.ID != r.ID || r.Tool.Name != "write" || r.Tool.Offset != 0 ||
-			r.Tool.Turn != len(s.Replay) || r.Tool.Bytes != len(current.Content) || r.Stats != nil || r.Output != nil || r.Data != "" {
+		if r.Tool == nil || current.ID != r.ID || r.Tool.ID != r.ID || r.Tool.Name != mutation(p.Activity) || r.Tool.Offset != 0 ||
+			r.Tool.DurationNS < 0 || r.Tool.Turn != len(s.Replay) || r.Tool.Bytes != len(current.Content) || r.Stats != nil || r.Output != nil || r.Data != "" {
 			return "", errors.New("unexpected write result")
 		}
 		return r.ID, s.receipt(*r.Tool)
@@ -215,15 +215,31 @@ func (s *run) checkpoint(r result) (string, error) {
 		return "", err
 	}
 	reply := r.ID
+	var want string
+	var rejected error
 	if call.Name == "read" {
-		want, err := readPage(s.Inventory.Sources, call.Turn, call.Offset)
+		want, err = s.readResult(p.Activity, call.Turn, call.Offset)
+		if err != nil {
+			return "", err
+		}
+	} else if call.Name == "edit" {
+		call.Content, rejected = editReport(s.Sessions[2].Content, call)
+		if rejected != nil {
+			want = rejected.Error()
+		}
+	}
+	if call.Name == "read" || rejected != nil {
 		t := r.Tool
-		if err != nil || want != r.Data || t == nil || t.DurationNS < 0 ||
-			*t != (Tool{ID: call.ID, Name: call.Name, Turn: call.Turn, Offset: call.Offset, Bytes: len(want), DurationNS: t.DurationNS}) {
-			return "", errors.New("unexpected read result")
+		role, size := "tool", len(want)
+		if rejected != nil {
+			role, size = "tool_error", 0
+		}
+		if want != r.Data || t == nil || t.DurationNS < 0 ||
+			*t != (Tool{ID: call.ID, Name: call.Name, Turn: call.Turn, Offset: call.Offset, Bytes: size, Failed: rejected != nil, DurationNS: t.DurationNS}) {
+			return "", errors.New("unexpected read or rejected edit result")
 		}
 		p.Calls = append(p.Calls, *t)
-		events = append(events, entry{Turn: call.Turn, Role: "tool", ID: call.ID, Content: want})
+		events = append(events, entry{Turn: call.Turn, Role: role, ID: call.ID, Content: want})
 	} else {
 		if r.Data != "" || r.Tool != nil {
 			return "", errors.New("write without authorization")
@@ -253,10 +269,10 @@ func (s *run) receipt(call Tool) error {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
 	current.Outcome = "written"
-	event := entry{Turn: call.Turn, Role: "tool", ID: current.ID, Content: "written"}
+	event := entry{Turn: call.Turn, Role: "tool", ID: current.ID, Content: success(call.Name)}
 	if call.Failed {
 		current.Outcome = "failed"
-		event.Role, event.Content = "tool_error", "write failed"
+		event.Role, event.Content = "tool_error", call.Name+" failed"
 	}
 	s.Replay[len(s.Replay)-1].Result = event.Content
 	p.Calls = append(p.Calls, call)

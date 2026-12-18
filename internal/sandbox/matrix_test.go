@@ -196,8 +196,17 @@ func TestMatrixWorker(t *testing.T) {
 		// The synthetic file tool permits only one new export. The
 		// underlying writable directory still permits shell writes.
 		check("write", writable && (a != Synthetic || want == ""), Write(a, path, "write"))
-		check("edit", writable && a != Synthetic, Edit(a, path, want, "edit"))
+		check("edit", writable && a != Synthetic, Edit(a, path, want, want, "edit"))
 		check("shell", writable, bashWrite(path))
+		if writable && a != Synthetic {
+			// A stale read can still contain the same unique match.
+			check("stale edit", false, Edit(a, path, "smell", "ell", "oops"))
+			check("empty snapshot", false, Edit(a, path, "", "shell", "oops"))
+			check("ambiguous edit", false, Edit(a, path, "shell", "l", "oops"))
+			check("missing match", false, Edit(a, path, "shell", "S", "oops"))
+			check("spell", true, Edit(a, path, "shell", "h", "p"))
+			check("shell", true, Edit(a, path, "spell", "p", "h"))
+		}
 	}
 
 	switch a {
@@ -214,7 +223,7 @@ func TestMatrixWorker(t *testing.T) {
 			if err := os.Symlink(dest, pivot); err != nil {
 				t.Fatal(err)
 			}
-			if Write(a, pivot, "forged") == nil || Edit(a, pivot, "shell", "forged") == nil {
+			if Write(a, pivot, "forged") == nil || Edit(a, pivot, "shell", "shell", "forged") == nil {
 				t.Fatal("file tool accepted swapped symlink")
 			}
 		}

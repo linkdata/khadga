@@ -215,9 +215,14 @@ retention policy.
 2. The harness changes the valid draft's web port from 8080 to 8081.
    The consistency check and an independent reviewer must identify the
    conflict. The report has a separate line for each log so the checker can
-   reject a client session attributed to the boot log. A fresh fix session
-   gets the review and the verified coverage.
-3. A new reviewer must approve the corrected report. The supervisor binds
+   reject a client session attributed to the boot log.
+3. Session five gets the review and source observations. It must read
+   `report/assessment.md` before calling `edit`. The old text must match
+   exactly once. Only the web port may change. A missing or ambiguous
+   match leaves the draft untouched and allows one retry after a fresh read.
+   Allow at least three model turns for the fix, or five for a retry.
+4. A new reviewer must write `PASS` to `case/review.md` for the corrected
+   report. A verdict in chat alone leaves the exercise incomplete. The supervisor binds
    that approval to the SHA-256 manifest of the report, coverage, brief,
    disk, RAM and serial log. A read-only worker reopens the files. The
    supervisor checks the result, saves the decision in `run.json` and writes
@@ -235,7 +240,7 @@ Khadga retains one ordered `chat.jsonl` in the project’s `.khadga/`
 directory. Scratch assessments use a private directory under
 `~/.local/state/khadga/assessments/`. The chat records UTC timestamps,
 sequence numbers, session and turn numbers, activities, roles and content.
-Each session starts with a fresh prompt. Call IDs connect reads and writes
+Each session starts with a fresh prompt. Call IDs connect reads, writes and edits
 to tool results. Reasoning appears in sequence when the server returns text.
 Token counts alone cannot recover it. The log excludes credentials,
 request headers and encrypted fields. An interrupted or malformed turn
@@ -273,7 +278,8 @@ A successful fresh guest run removes the project and images unless you used
 On restart the supervisor finishes any interrupted chat append, records
 the interruption and checks the inventory and earlier submissions. A
 completed read replays its verified result under the original ID. A
-pending write can proceed only from its original file state. If the
+pending write or edit can proceed only from its original file state.
+Even a change outside the matched text stops an edit. If the
 intended bytes are already present, the supervisor records the missing
 receipt and skips the write. A partial write or unexpected change stops
 the assessment. Replay uses the original call ID and preserves the

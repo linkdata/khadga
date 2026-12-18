@@ -91,7 +91,11 @@ func checkReleaseFixture(t *testing.T, activity sandbox.Activity) {
 		if err != nil || report.Verdict != "Undetermined" || len(report.Gaps) != 0 {
 			t.Fatalf("review %+v: %v", report, err)
 		}
-		if sandbox.Edit(activity, "report/index.md", "Undetermined", "Changed") == nil {
+		index, err := os.ReadFile("report/index.md")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sandbox.Edit(activity, "report/index.md", string(index), "Undetermined", "Changed") == nil {
 			t.Fatal("reviewer changed the report")
 		}
 		if err := sandbox.Write(activity, "case/review.md", "PASS\n"); err != nil {

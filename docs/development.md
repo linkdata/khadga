@@ -103,7 +103,9 @@ the stream clock stops while the item and case clocks keep running.
 A batch that would exceed the remaining call budget fails before any call
 runs. The stub counts serialized request bytes, including tools and replay,
 against 80% of a 64 KiB context.
-The [six-session assessment](go-assessment.md) permits one write per session.
+The [six-session assessment](go-assessment.md#practice-assessment-checks)
+permits one successful change per session. The fix session offers only
+`read` and `edit`. It allows two read/edit pairs under one deadline.
 The [export check](go-assessment.md#check-export-coverage) allows two reads
 and one write per analysis attempt. One correction shares the original
 deadline. The fresh review allows one write. Each session has at most five
@@ -161,7 +163,14 @@ Individual file mounts must already exist. The launcher rejects symlinks,
 hard-linked files, sockets and other special files anywhere in the scratch
 project. The supervisor keeps `run.json` outside the mount.
 
-The model can write only the assigned file. Export analysis also offers
+The model can change only the assigned file. During a guest fix the
+worker reads the entire draft (at most 16 KiB). The worker and supervisor
+independently check the unique byte match, including overlapping matches,
+and verify that only the reviewed port changes. Before writing, the worker
+compares the open file with the entire draft it read. On restart, a partial
+edit stops the run and an already applied edit recovers its receipt.
+
+Export analysis also offers
 `read` on one labelled stream built from the selected sources. Review
 receives only the rows and their supporting records. The supervisor binds
 each session to its prompt digest before the first request. The tests exercise

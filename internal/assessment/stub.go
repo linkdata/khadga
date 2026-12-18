@@ -21,7 +21,7 @@ func startStub(id string) (string, func(), error) {
 	return "http://" + listener.Addr().String(), func() { server.Close() }, nil
 }
 
-// Each fresh phase writes once, then answers after the tool result is replayed.
+// Each phase acknowledges its single mutation after receiving the receipt.
 type assessmentStub string
 
 func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -46,6 +46,7 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	prompt := req.Input[0].Content
 	probe := strings.HasPrefix(prompt, "Phase: probe\n")
+	fix := strings.HasPrefix(prompt, "Phase: fix\n")
 	var pages [2]page
 	var item string
 	for i := 1; i < len(req.Input); i += 2 {
@@ -61,7 +62,12 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "missing range", http.StatusBadRequest)
 				return
 			}
-		} else if call.Name == "write" && output == "written" && i+2 == len(req.Input) {
+		} else if fix && i == 1 {
+			if call.Name != "read" || !strings.Contains(output, "Web port: 8081") {
+				http.Error(w, "missing draft", http.StatusBadRequest)
+				return
+			}
+		} else if i+2 == len(req.Input) && (fix && call.Name == "edit" && output == "edited" || !fix && call.Name == "write" && output == "written") {
 			item = `{"type":"message","id":"msg_1","role":"assistant","status":"completed","content":[{"type":"output_text","text":"Done."}]}`
 		} else {
 			http.Error(w, "unexpected tool history", http.StatusBadRequest)
@@ -71,7 +77,11 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if item == "" {
 		name := "write"
 		var args map[string]any
-		if probe && len(req.Input) < 5 {
+		if fix && len(req.Input) == 1 {
+			name, args = "read", map[string]any{"path": reportPath, "offset": 0}
+		} else if fix {
+			name, args = "edit", map[string]any{"path": reportPath, "old": "Web port: 8081", "new": "Web port: 8080"}
+		} else if probe && len(req.Input) < 5 {
 			name = "read"
 			args = map[string]any{"path": sourcePath, "offset": pages[0].Next}
 		} else {
@@ -111,7 +121,7 @@ func stubWrite(prompt, observations string) (path, content string) {
 		return coveragePath, "BOOT.LOG: web service on port 8080\n" +
 			"AUDIT.LOG: opened /tmp/isftest-open.txt and client session on port 4444\n" +
 			"MEMORY: ISFTEST_ENV=envmarker42 is a raw byte match only.\n"
-	case "Phase: draft", "Phase: fix":
+	case "Phase: draft":
 		return reportPath, "Web port: 8080\nClient port: 4444\n" +
 			"BOOT.LOG: The web service started.\nAUDIT.LOG: The guest opened /tmp/isftest-open.txt and established a client session.\n" +
 			"Limitation: Raw bytes in memory do not establish execution.\n"

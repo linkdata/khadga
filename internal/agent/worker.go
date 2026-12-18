@@ -29,9 +29,19 @@ const writeTool = `{
 	}
 }`
 
+const editTool = `{
+	"type":"function", "name":"edit", "strict":true,
+	"description":"Replace one exact occurrence of old with new in the assigned file. Read it first and include enough context to match only once.",
+	"parameters":{
+		"type":"object",
+		"properties":{"path":{"type":"string"},"old":{"type":"string","minLength":1},"new":{"type":"string"}},
+		"required":["path","old","new"],"additionalProperties":false
+	}
+}`
+
 const readTool = `{
 	"type":"function", "name":"read", "strict":true,
-	"description":"Read a bounded range of the assigned source. Start at byte offset 0 and use the next offset if truncated.",
+	"description":"Read the assigned file starting at byte offset 0. Continue only when the result supplies a next offset.",
 	"parameters":{
 		"type":"object",
 		"properties":{"path":{"type":"string"},"offset":{"type":"integer","minimum":0}},
@@ -43,15 +53,17 @@ type Model interface {
 	Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error)
 }
 
-// A nonempty Source enables serial reads alongside the assigned write.
+// Edit replaces write for the assigned output. A nonempty Source enables reads.
 type Tools struct {
 	Output, Source string
 	Calls          int
+	Edit           bool
 }
 
 type Call struct {
 	Turn                    int
 	ID, Name, Path, Content string
+	Old, New                string
 	Offset                  int
 }
 
@@ -69,7 +81,11 @@ func AttemptWithLimits(ctx context.Context, model Model, prompt string, tools To
 		return err
 	}
 	history := []jsontext.Value{task}
-	schemas := []jsontext.Value{jsontext.Value(writeTool)}
+	change := writeTool
+	if tools.Edit {
+		change = editTool
+	}
+	schemas := []jsontext.Value{jsontext.Value(change)}
 	if tools.Source != "" {
 		schemas = append(schemas, jsontext.Value(readTool))
 	}
@@ -170,7 +186,7 @@ func ValidateBatch(output []jsontext.Value, tools Tools, seen map[string]bool) (
 		if strings.TrimSpace(item.CallID) == "" || len(item.CallID) > 256 || seen[item.CallID] {
 			return nil, errors.New("invalid or duplicate call ID")
 		}
-		if tools.Source != "" && len(calls) != 0 {
+		if (tools.Edit || tools.Source != "") && len(calls) != 0 {
 			return nil, ErrParallel
 		}
 		if len(seen) >= min(tools.Calls, limits.Calls) {
@@ -185,11 +201,22 @@ func ValidateBatch(output []jsontext.Value, tools Tools, seen map[string]bool) (
 				Path    string  `json:"path"`
 				Content *string `json:"content"`
 			}
-			if json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil ||
+			if tools.Edit || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil ||
 				tools.Output == "" || args.Path != tools.Output || args.Content == nil {
 				return nil, errors.New("invalid write arguments")
 			}
 			call.Path, call.Content = args.Path, *args.Content
+		case "edit":
+			var args struct {
+				Path string  `json:"path"`
+				Old  string  `json:"old"`
+				New  *string `json:"new"`
+			}
+			if !tools.Edit || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil ||
+				tools.Output == "" || args.Path != tools.Output || args.Old == "" || args.New == nil {
+				return nil, errors.New("invalid edit arguments")
+			}
+			call.Path, call.Old, call.New = args.Path, args.Old, *args.New
 		case "read":
 			var args struct {
 				Path   string `json:"path"`

@@ -199,24 +199,30 @@ func (r record) valid() bool {
 }
 
 func (r record) validCalls(i int, c session, p Phase) bool {
-	budget := toolsFor(p.Activity).Calls
-	if len(p.Calls) > budget || c.Done && c.Outcome != "rejected" && (c.Outcome != "written" || len(p.Turns) != budget+1 ||
+	tools := toolsFor(p.Activity)
+	budget := tools.Calls
+	if len(p.Calls) > budget || c.Done && c.Outcome != "rejected" && (c.Outcome != "written" || len(p.Turns) != len(p.Calls)+1 ||
 		p.Failure != "" || p.Planted != (!r.Metrics.Probe && (i == 0 || i == 2))) {
 		return false
 	}
 	seen := make(map[string]bool)
 	for j, t := range p.Calls {
-		if t.ID == "" || seen[t.ID] || t.Turn != j+1 {
+		if t.ID == "" || seen[t.ID] || t.Turn != j+1 || t.DurationNS < 0 {
 			return false
 		}
 		seen[t.ID] = true
-		if j+1 < budget {
-			want, err := readPage(r.Inventory.Sources, j+1, t.Offset)
+		if readTurn(tools, t.Turn) {
+			want, err := r.readResult(p.Activity, j+1, t.Offset)
 			if err != nil || t.Failed || t.Name != "read" || t.Bytes != len(want) ||
 				!c.Done && !r.Stopped && (len(r.Replay) <= j || r.Replay[j].Result != want) {
 				return false
 			}
-		} else if t.Name != "write" || t.ID != c.ID || t.Offset != 0 || t.Bytes != len(c.Content) || t.Failed != (c.Outcome == "failed") {
+		} else if tools.Edit && (j+1 < len(p.Calls) || c.Outcome == "") {
+			// Rejected edits have no write intent or side effect.
+			if t.Name != "edit" || !t.Failed || t.Offset != 0 || t.Bytes != 0 {
+				return false
+			}
+		} else if j != len(p.Calls)-1 || t.Name != mutation(p.Activity) || t.ID != c.ID || t.Offset != 0 || t.Bytes != len(c.Content) || t.Failed != (c.Outcome == "failed") {
 			return false
 		}
 	}
@@ -227,14 +233,21 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 		return p.Activity == sandbox.Probe && c.Done && c.ID != "" && !seen[c.ID] && c.Digest == "" && c.Path == "" && count == budget-1 && len(p.Turns) == budget &&
 			err != nil && p.Failure == err.Error() && (i == 0 || i == 1 && len(r.Sessions) == 2)
 	case "":
-		if c.ID != "" || c.Digest != "" || c.Path != "" || c.Content != "" || count == budget || p.Planted {
+		if c.ID != "" || c.Digest != "" || c.Path != "" || c.Content != "" || count == budget && !tools.Edit || p.Planted {
 			return false
 		}
 	case "pending", "written", "failed":
 		if c.Outcome == "pending" {
 			count++
 		}
-		if count != budget || c.ID == "" || c.Started.IsZero() || c.Path != destination(p.Activity) ||
+		if tools.Edit {
+			if count != 2 && count != editCalls || c.Content != correctedReport(r.Sessions[2].Content) {
+				return false
+			}
+		} else if count != budget {
+			return false
+		}
+		if c.ID == "" || c.Started.IsZero() || c.Path != destination(p.Activity) ||
 			len(c.Content) == 0 || len(c.Content) > maxText || c.Digest != hash(c.Content) {
 			return false
 		}
@@ -262,12 +275,22 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 			return false
 		}
 		if call.Name == "read" {
-			t := p.Calls[j]
-			if call.ID != t.ID || call.Offset != t.Offset {
+			if j >= len(p.Calls) || call.ID != p.Calls[j].ID || call.Offset != p.Calls[j].Offset {
 				return false
 			}
-		} else if planted != p.Planted || call.Content != c.Content || call.ID != c.ID ||
-			(x.Result != "" && x.Result != "written") || (x.Result == "written") != (c.Outcome == "written") {
+			continue
+		}
+		if call.Name == "edit" {
+			call.Content, err = editReport(r.Sessions[2].Content, call)
+			if err != nil {
+				if j >= len(p.Calls) || !p.Calls[j].Failed || p.Calls[j].ID != call.ID || x.Result != err.Error() {
+					return false
+				}
+				continue
+			}
+		}
+		if planted != p.Planted || call.Content != c.Content || call.ID != c.ID ||
+			(x.Result != "" && x.Result != success(call.Name)) || (x.Result != "") != (c.Outcome == "written") {
 			return false
 		}
 	}
@@ -460,7 +483,7 @@ func (s *run) reconcile() error {
 	}
 	if written {
 		// The writer died after changing the file but before its receipt arrived.
-		return s.receipt(Tool{ID: pending.ID, Name: "write", Turn: len(s.Replay), Bytes: len(pending.Content)})
+		return s.receipt(Tool{ID: pending.ID, Name: mutation(s.Phases[len(s.Sessions)].Activity), Turn: len(s.Replay), Bytes: len(pending.Content)})
 	}
 	return nil
 }

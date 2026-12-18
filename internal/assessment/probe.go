@@ -24,8 +24,11 @@ const (
 
 func toolsFor(a sandbox.Activity) agent.Tools {
 	tools := agent.Tools{Output: destination(a), Calls: 1}
-	if a == sandbox.Probe {
+	switch a {
+	case sandbox.Probe:
 		tools.Source, tools.Calls = sourcePath, probeCalls
+	case sandbox.Fix:
+		tools.Source, tools.Edit, tools.Calls = reportPath, true, editCalls
 	}
 	return tools
 }

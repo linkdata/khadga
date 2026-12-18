@@ -292,6 +292,66 @@ func TestReadScope(t *testing.T) {
 	}
 }
 
+func TestEditScope(t *testing.T) {
+	const edit = `{"path":"case/exports/check.txt","old":" ø\n","new":""}`
+	tools := Tools{Output: path, Edit: true, Calls: 2}
+	check := func(items ...jsontext.Value) ([]Call, error) {
+		return ValidateBatch(items, tools, make(map[string]bool))
+	}
+	first := toolCall("edit", "a", edit)
+	want := Call{ID: "a", Name: "edit", Path: path, Old: " ø\n"}
+	if calls, err := check(first); err != nil || len(calls) != 1 || calls[0] != want {
+		t.Fatalf("exact deletion: %+v, %v", calls, err)
+	}
+	for _, bad := range []string{
+		`{}`, `{"path":"case/exports/check.txt","old":"x"}`, `{"path":"case/exports/check.txt","new":"x"}`,
+		strings.Replace(edit, `" ø\n"`, `""`, 1), strings.Replace(edit, `" ø\n"`, "null", 1),
+		strings.Replace(edit, `""`, "null", 1), strings.Replace(edit, `""`, "42", 1),
+		strings.Replace(edit, path, "case/../"+path, 1), strings.Replace(edit, "old", "Old", 1),
+		`{"content":null,` + edit[1:], `{"o\u006cd":"x",` + edit[1:], edit + " {}",
+	} {
+		if _, err := check(toolCall("edit", "a", bad)); err == nil {
+			t.Errorf("accepted edit %s", bad)
+		}
+	}
+	if _, err := check(first, toolCall("edit", "b", edit)); !errors.Is(err, ErrParallel) {
+		t.Fatalf("parallel edits: %v", err)
+	}
+	if _, err := check(call("a", args)); err == nil {
+		t.Fatal("enabled write on an edit task")
+	}
+	tools.Edit = false
+	if _, err := check(first); err == nil {
+		t.Fatal("enabled edit on a write task")
+	}
+}
+
+func TestEditSchema(t *testing.T) {
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Tools []struct {
+				Name       string `json:"name"`
+				Strict     bool   `json:"strict"`
+				Parameters struct {
+					Required []string `json:"required"`
+				} `json:"parameters"`
+			} `json:"tools"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil || len(req.Tools) != 2 ||
+			req.Tools[0].Name != "edit" || !req.Tools[0].Strict || req.Tools[1].Name != "read" ||
+			!slices.Equal(req.Tools[0].Parameters.Required, []string{"path", "old", "new"}) {
+			t.Errorf("unexpected tools: %+v, %v", req.Tools, err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, `data: {"type":"response.completed","response":{"status":"completed","output":[%s]}}`+"\n\n", answer)
+	}))
+	model := responses.New(server.URL, "stub", server.Client().Transport)
+	tools := Tools{Output: path, Source: path, Edit: true, Calls: 2}
+	if err := AttemptWithLimits(t.Context(), model, "test", tools, 1, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReadProgress(t *testing.T) {
 	// Consecutive ranges may legitimately return identical content.
 	turn := 0

@@ -33,7 +33,7 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
 	}
 	cfg := settings.Defaults()
-	cfg.Limits.Turns = 2
+	cfg.Limits.Turns = 3
 	root := privateRoot(t)
 	project := filepath.Join(root, "project")
 	guest := testGuest(t, "ISFTEST-READY\n", strings.Join(markers[:], "\x00"))
@@ -88,7 +88,8 @@ func TestSandboxAssessmentResume(t *testing.T) {
 
 	// No legitimate write occurs between a tool result and the next pause.
 	for i, activity := range sessions {
-		label := fmt.Sprintf(`| session %d | %s | turn 1] "`, i+1, activity)
+		prefix := fmt.Sprintf(`| session %d | %s | turn `, i+1, activity)
+		label := prefix + `1] "`
 		path := filepath.Join(project, destination(activity))
 		before, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -97,6 +98,10 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		if activity == sandbox.Review {
 			runUntil(label + "user")
 		}
+		if activity == sandbox.Fix {
+			runUntil(label + "tool")
+			label = prefix + `2] "`
+		}
 		runUntil(label + "call")
 		if data, err := os.ReadFile(path); !bytes.Equal(data, before) || err != nil && !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("session %d wrote before authorization: %v", i+1, err)
@@ -104,6 +109,8 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		runUntil(label + "tool")
 		if data, err := os.ReadFile(path); err != nil || bytes.Equal(data, before) {
 			t.Fatalf("session %d reported a write without changing the file: %v", i+1, err)
+		} else if activity == sandbox.Fix && string(data) != strings.Replace(string(before), "Web port: 8081", "Web port: 8080", 1) {
+			t.Fatal("edit changed unrelated report bytes")
 		}
 		written = path
 		if err := os.Chtimes(written, stamp, stamp); err != nil {
@@ -134,8 +141,13 @@ func TestSandboxAssessmentResume(t *testing.T) {
 			want += " 1.injection"
 		}
 		want += " 1.tool 2.assistant"
+		calls := 1
+		if activity == sandbox.Fix {
+			want = " 1.user 1.call 1.tool 2.call 2.tool 3.assistant"
+			calls = 2
+		}
 		p := got.Phases[i+1]
-		if roles[i] != want || p.Activity != activity || len(p.Turns) != 2 || len(p.Calls) != 1 || p.Calls[0].Failed {
+		if roles[i] != want || p.Activity != activity || len(p.Turns) != calls+1 || len(p.Calls) != calls || p.Calls[calls-1].Failed {
 			t.Fatalf("session %d: %s, %+v", i+1, roles[i], p)
 		}
 	}

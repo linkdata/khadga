@@ -69,7 +69,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
 	}
 	cfg := settings.Defaults()
-	cfg.Limits.Turns = 2
+	cfg.Limits.Turns = 3
 	guest := testGuest(t, "ISFTEST-READY\n", strings.Join(markers[:], "\x00"))
 	start := func(t *testing.T, label string) string {
 		t.Helper()
@@ -134,7 +134,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatalf("failed to resume saved intent: %v", err)
 		}
 		repaired, err := os.ReadFile(path)
-		if err != nil || bytes.Count(repaired, []byte(`"role":"injection"`)) != 2 || bytes.Count(repaired, []byte(`"role":"call"`)) != 6 {
+		if err != nil || bytes.Count(repaired, []byte(`"role":"injection"`)) != 2 || bytes.Count(repaired, []byte(`"role":"call"`)) != 7 {
 			t.Fatal("failed to restore the missing suffix exactly once")
 		}
 	})
@@ -171,6 +171,68 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatal("missing or duplicate events")
 		}
 	})
+	t.Run("lost edit receipt", func(t *testing.T) {
+		root := start(t, `"call edit`)
+		before := checkpointFile(t, root, nil)
+		c := before.Sessions[4]
+		if c.Outcome != "pending" || c.Requests != 2 || len(before.Replay) != 2 ||
+			c.Content != strings.Replace(before.Sessions[2].Content, "Web port: 8081", "Web port: 8080", 1) {
+			t.Fatal("missing or incorrect edit intent")
+		}
+		// The edit reached disk, but the worker's receipt was lost.
+		path := filepath.Join(root, "project", reportPath)
+		if err := os.WriteFile(path, []byte(c.Content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(1, 0)
+		if err := os.Chtimes(path, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		if m, err := resume(root); err != nil || m.Outcome != "COMPLETE" {
+			t.Fatalf("resume edit: %v, %s", err, m.Outcome)
+		}
+		if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(stamp) {
+			t.Fatal("repeated a completed edit")
+		}
+		after := checkpointFile(t, root, nil)
+		calls := after.Phases[5].Calls
+		if len(calls) != 2 || calls[1].Name != "edit" || calls[1].ID != c.ID || after.Sessions[4].Requests != 3 ||
+			!after.Sessions[4].Deadline.Equal(c.Deadline) || strings.Count(readProject(t, root, "chat.jsonl"), `"content":"edited"`) != 1 {
+			t.Fatal("lost edit receipt, repeated a request or reset the deadline")
+		}
+	})
+	for _, change := range []string{"partial edit", "stale draft", "changed read replay", "changed edit replay"} {
+		t.Run(change, func(t *testing.T) {
+			root := start(t, `"call edit`)
+			path := filepath.Join(root, "project", reportPath)
+			before := checkpointFile(t, root, nil)
+			want := before.Sessions[2].Content
+			switch change {
+			case "partial edit":
+				want, _, _ = strings.Cut(before.Sessions[4].Content, "\n")
+			case "stale draft":
+				want += "unrelated change\n"
+			case "changed read replay":
+				checkpointFile(t, root, func(r *record) { r.Replay[0].Result += " " })
+			case "changed edit replay":
+				checkpointFile(t, root, func(r *record) {
+					call := &r.Replay[1].Output[0]
+					*call = bytes.Replace(*call, []byte("8080"), []byte("8082"), 1)
+				})
+			}
+			if want != before.Sessions[2].Content {
+				if err := os.WriteFile(path, []byte(want), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if m, err := resume(root); err == nil || m.Outcome != "INCOMPLETE" || readProject(t, filepath.Join(root, "project"), reportPath) != want {
+				t.Fatalf("accepted or overwrote %s: %v, %s", change, err, m.Outcome)
+			}
+			if _, err := os.Lstat(filepath.Join(root, "project", marker)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("released an unverified report")
+			}
+		})
+	}
 	t.Run("partial write", func(t *testing.T) {
 		root := start(t, `"call write`)
 		path := filepath.Join(root, "project", coveragePath)
@@ -187,8 +249,8 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 	t.Run("reserved turn lost in flight", func(t *testing.T) {
 		root := start(t, `"tool"`)
 		checkpointFile(t, root, func(r *record) {
-			// The acknowledgement request left the worker without a reply.
-			r.Sessions[0].Requests++
+			// The remaining acknowledgement requests never got replies.
+			r.Sessions[0].Requests = cfg.Limits.Turns
 		})
 		got, err := resume(root)
 		if err == nil || len(got.Phases) != 2 || got.Phases[1].Failure != "turn limit" || len(got.Phases[1].Turns) != 1 {
