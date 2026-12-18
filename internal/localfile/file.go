@@ -5,6 +5,8 @@ package localfile
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
+	"io"
 	"os"
 	"syscall"
 )
@@ -18,6 +20,29 @@ func OpenAt(dir *os.File, name string, flags int) (*os.File, error) {
 		return nil, &os.PathError{Op: "open", Path: name, Err: err}
 	}
 	return os.NewFile(uintptr(fd), name), nil
+}
+
+func Read(dir *os.File, name string, limit int64) ([]byte, error) {
+	f, err := OpenAt(dir, name, os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() || info.Sys().(*syscall.Stat_t).Nlink != 1 {
+		return nil, fmt.Errorf("%s must be a regular file with one link", name)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("unexpected size of %s", name)
+	}
+	return data, nil
 }
 
 func Create(dir *os.File, name string, content []byte) error {

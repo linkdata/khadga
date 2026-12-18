@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -246,7 +247,7 @@ func (s *session) validatePlan(plan []caseCheck) (map[string]bool, int, string) 
 // the plan and export before spending any remaining attempt.
 func (s *session) runChecks(ctx context.Context, plan []caseCheck, resolved bool) error {
 	if s.Run.Status == stopped || (s.Run.Status == paused && !resolved) {
-		return errors.Join(errors.New(s.Run.Reason), s.removeMarker())
+		return errors.Join(errors.New(s.Run.Reason), release.RemoveMarker(s.base))
 	}
 	if s.Status != accepted && s.Status != blocked {
 		return errors.New("unfinished export item")
@@ -260,7 +261,7 @@ func (s *session) runChecks(ctx context.Context, plan []caseCheck, resolved bool
 	}
 	if next == len(plan) && s.Run.Status == running {
 		if s.releaseOutcome() == incomplete {
-			return s.removeMarker()
+			return release.RemoveMarker(s.base)
 		}
 		return s.reconcileReport()
 	}

@@ -81,7 +81,7 @@ func TestCallIDsAcrossTurns(t *testing.T) {
 func TestCallIDBytes(t *testing.T) {
 	for _, size := range []int{255, 256, 257} {
 		id := strings.Repeat("ø", 127) + strings.Repeat("x", size-254)
-		calls, err := validateBatch([]jsontext.Value{call(id, args)}, path, make(map[string]bool), 1)
+		calls, err := ValidateBatch([]jsontext.Value{call(id, args)}, path, make(map[string]bool), 1)
 		if size > 256 {
 			if err == nil || len(calls) != 0 {
 				t.Fatal("oversized call ID accepted")

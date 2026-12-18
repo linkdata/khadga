@@ -54,12 +54,43 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"", "\r\n", strings.Repeat("x", 8193)} {
-		err := assess([]string{"-guest", guest, "-gateway", "-keep"}, strings.NewReader(token))
-		if err == nil || !strings.Contains(err.Error(), "credential") {
-			t.Fatalf("expected credential check, got %v", err)
+		for _, mode := range []string{"-guest", "-resume"} {
+			err := assess([]string{mode, guest, "-gateway"}, strings.NewReader(token))
+			if err == nil || !strings.Contains(err.Error(), "credential") {
+				t.Fatalf("%s: expected credential check, got %v", mode, err)
+			}
 		}
 	}
 	if files, err := os.ReadDir(scratch); err != nil || len(files) != 0 {
 		t.Fatalf("unexpected assessment scratch: %v, %v", files, err)
+	}
+}
+
+func TestAssessmentResume(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	for _, args := range [][]string{nil, {"-resume", root, "-guest", root}, {"-resume", root, "-keep"}, {"-resume", root, "-chat"}} {
+		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Fatalf("%v: expected usage error, got %v", args, err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "project"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	metrics := filepath.Join(root, "metrics.json")
+	if err := os.WriteFile(metrics, []byte("prior measurements"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := assess([]string{"-resume", root}, nil); err == nil || strings.Contains(err.Error(), "usage:") {
+		t.Fatalf("expected missing checkpoint error, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "project")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(metrics); err != nil || string(data) != "prior measurements" {
+		t.Fatalf("resume replaced prior metrics: %q, %v", data, err)
+	}
+	if files, err := os.ReadDir(home); err != nil || len(files) != 0 {
+		t.Fatalf("unexpected new assessment: %v, %v", files, err)
 	}
 }

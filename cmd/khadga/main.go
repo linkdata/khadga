@@ -47,7 +47,7 @@ func run(args []string) int {
 	check := len(args) == 1 && args[0] == "check-settings"
 	if !check && (len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
 		(*resume != "" && (*keep || *omit))) {
-		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | assess -guest DIR [-keep] [-gateway [-chat]] | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
+		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | "+assessUsage+" | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
 		return 2
 	}
 	opt := synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline}

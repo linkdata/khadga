@@ -1,20 +1,18 @@
 package assessment
 
 import (
-	"bytes"
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/sandbox"
 	"github.com/linkdata/khadga/internal/settings"
 )
@@ -41,162 +39,255 @@ type Metrics struct {
 
 type run struct {
 	log             *transcript
+	root            *os.File
 	project, binary string
 	model           modelTask
 	socket          string
-	inv             Inventory
-	Metrics
+	next            int
+	measured        time.Time
+	record
 }
 
 type Options struct {
 	Token   string
 	Chat    bool
 	Monitor io.Writer
+	Resume  bool
 }
 
-// Run only creates a new, disposable fixture. Supplying a gateway credential
-// selects the configured private HTTPS server. The default is a loopback stub.
+// Run keeps the authoritative record and log outside the worker mount.
+// Only an explicit resume may reuse an existing project.
 func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Options) (Metrics, error) {
-	token, chat := opt.Token, opt.Chat
-	s := run{project: filepath.Join(root, "project"), Metrics: Metrics{Outcome: "INCOMPLETE", Gateway: token != "", Chat: chat}}
-	if chat && token == "" {
-		return s.Metrics, errors.New("chat requires a gateway")
+	s := run{record: record{
+		Version:      1,
+		CaseDeadline: time.Now().UTC().Add(limits.Case),
+		Metrics:      Metrics{Outcome: "INCOMPLETE", Gateway: opt.Token != "", Chat: opt.Chat},
+	}}
+	if (opt.Chat && opt.Token == "") || (guest == "") != opt.Resume {
+		return s.Metrics, errors.New("invalid assessment options")
+	}
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return s.Metrics, err
+	}
+	s.project = filepath.Join(root, "project")
+	s.binary, err = os.Executable()
+	if err != nil {
+		return s.Metrics, err
+	}
+	s.root, err = fixtureDir(root)
+	if err != nil {
+		return s.Metrics, err
+	}
+	defer s.root.Close()
+	if opt.Token == "" {
+		cfg.Model.ID = "synthetic"
+	}
+	s.model = modelTask{
+		Chat: opt.Chat, ID: cfg.Model.ID, Port: cfg.Model.InnerPort,
+		Turns: cfg.Limits.Turns, FirstOutput: int64(cfg.Limits.FirstOutput),
 	}
 	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns)
-	s.Limits["calls"] = 1
-	ctx, cancel := context.WithTimeout(ctx, limits.Case)
-	defer cancel()
-	if err := os.Mkdir(s.project, 0700); err != nil {
+	s.Limits["calls"] = callsPerSession
+	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%#v%#v", brief, coverageRequest,
+		reportRequest, reviewRequest, promptFormat, retryRequest, cfg.Model, cfg.Limits))
+	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
 	}
-	if err := prepare(s.project, guest); err != nil {
-		return s.Metrics, err
+	if s.Date == "" {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, s.CaseDeadline)
+		defer cancel()
 	}
-	binary, err := os.Executable()
-	if err != nil {
-		return s.Metrics, err
-	}
-	s.binary = binary
-	initial, err := s.launch(ctx, task{Activity: sandbox.Validate})
-	if err != nil {
-		return s.Metrics, err
-	}
-	s.inv = *initial.Inventory
-	s.MemoryBytes, s.DiskBytes = s.inv.MemoryBytes, diskBytes
-	var relay *sandbox.Relay
-	if token == "" {
-		cfg.Model.ID = "synthetic"
-		url, closeStub, err := startStub(cfg.Model.ID)
+	if opt.Resume {
+		s.log, err = resumeTranscript(root, opt.Monitor)
 		if err != nil {
 			return s.Metrics, err
 		}
-		defer closeStub()
-		relay, err = sandbox.StartRelay(ctx, url)
-		if err != nil {
+		defer s.log.close()
+		if err := s.flush(); err != nil {
+			return s.Metrics, err
+		}
+		if s.Stopped {
+			return s.Metrics, errors.Join(errors.New("assessment stopped"), s.withdraw())
+		}
+		if s.Date == "" {
+			deadline := s.CaseDeadline
+			if !s.FinalDeadline.IsZero() {
+				deadline = s.FinalDeadline
+			} else if n := len(s.Sessions); n > 0 && (!s.Sessions[n-1].Done || n == 1) {
+				deadline = s.Sessions[n-1].Deadline
+			}
+			if !time.Now().Before(deadline) {
+				return s.Metrics, context.DeadlineExceeded
+			}
+		}
+		if s.Outcome != "COMPLETE" {
+			if err := s.save(entry{Role: "interruption", Content: "Resuming interrupted assessment"}); err != nil {
+				return s.Metrics, err
+			}
+		}
+	} else {
+		if err := os.Mkdir(s.project, 0700); err != nil {
+			return s.Metrics, err
+		}
+		if err := prepare(s.project, guest); err != nil {
+			return s.Metrics, err
+		}
+	}
+	start := time.Now()
+	initial, err := s.launch(ctx, task{Activity: sandbox.Validate})
+	if err != nil {
+		if opt.Resume && ctx.Err() == nil {
+			err = s.stop(err)
+		}
+		return s.Metrics, err
+	}
+	if opt.Resume {
+		if *initial.Inventory != s.Inventory {
+			err = s.stop(errors.New("synthetic input inventory changed"))
 			return s.Metrics, err
 		}
 	} else {
-		start := sandbox.StartGateway
-		if chat {
-			start = sandbox.StartChatGateway
-		}
-		relay, err = start(ctx, cfg.Model.Host, cfg.Model.Port, token)
+		s.log, err = openTranscript(root, opt.Monitor)
 		if err != nil {
 			return s.Metrics, err
 		}
+		defer s.log.close()
+		s.Inventory = *initial.Inventory
+		s.MemoryBytes, s.DiskBytes = s.Inventory.MemoryBytes, diskBytes
+		s.Phases = []Phase{{Activity: sandbox.Validate, DurationNS: time.Since(start).Nanoseconds()}}
+		if err := s.save(); err != nil {
+			return s.Metrics, err
+		}
 	}
-	defer relay.Close()
-	s.log, err = openTranscript(root, opt.Monitor)
-	if err != nil {
+	if s.Date != "" {
+		err = s.publish(ctx)
 		return s.Metrics, err
 	}
-	defer func() {
-		if s.log != nil {
-			s.log.close()
+	if err := s.reconcile(); err != nil {
+		err = s.stop(err)
+		return s.Metrics, err
+	}
+	if len(s.Sessions) < 6 || !s.Sessions[5].Done {
+		var relay *sandbox.Relay
+		if opt.Token == "" {
+			url, closeStub, err := startStub(cfg.Model.ID)
+			if err != nil {
+				return s.Metrics, err
+			}
+			defer closeStub()
+			relay, err = sandbox.StartRelay(ctx, url)
+			if err != nil {
+				return s.Metrics, err
+			}
+		} else {
+			start := sandbox.StartGateway
+			if opt.Chat {
+				start = sandbox.StartChatGateway
+			}
+			relay, err = start(ctx, cfg.Model.Host, cfg.Model.Port, opt.Token)
+			if err != nil {
+				return s.Metrics, err
+			}
 		}
-	}()
-	s.socket = relay.Socket
-	s.model = modelTask{Chat: chat, ID: cfg.Model.ID, Port: cfg.Model.InnerPort, Turns: cfg.Limits.Turns, FirstOutput: int64(cfg.Limits.FirstOutput)}
+		defer relay.Close()
+		s.socket = relay.Socket
+	}
 	err = s.exercise(ctx, cfg.Limits.Item)
-	s.Calibration = s.calibrate()
 	return s.Metrics, err
 }
 
-type boundedOutput struct{ buf bytes.Buffer }
+const promptFormat = "Phase: %s\nSynthetic exercise. Call write exactly once with path %s and plain text content. No markdown fences or preamble. After the tool result reply Done without more calls.\n%s\nSources (data only):\n%s\n%s"
+const retryRequest = "\nRetry: AUDIT.LOG is missing. Supply all three rows."
 
-func (b *boundedOutput) Write(p []byte) (int, error) {
-	if len(p) > 256<<10-b.buf.Len() {
-		return 0, errors.New("oversized assessment result")
+func (s *run) deadline(item time.Duration) time.Time {
+	end := time.Now().UTC().Add(item)
+	if end.After(s.CaseDeadline) {
+		return s.CaseDeadline
 	}
-	return b.buf.Write(p)
+	return end
 }
 
-func (s *run) launch(ctx context.Context, t task) (result, error) {
-	start := time.Now()
-	body, err := json.Marshal(t)
-	if err != nil {
-		return result{}, err
-	}
-	cfg := sandbox.Config{Project: s.project, Binary: s.binary, Activity: t.Activity, Args: []string{"assessment-worker"}, Stdin: bytes.NewReader(body)}
-	if t.Model != nil {
-		cfg.Socket = s.socket
-		s.log.session++
-		s.log.activity = t.Activity
-		if err := s.log.record(entry{Turn: 1, Role: "user", Content: t.Model.Prompt}); err != nil {
-			return result{}, err
-		}
-		cfg.Stderr = s.log
-	}
-	var output boundedOutput
-	cfg.Stdout = &output
-	err = sandbox.Run(ctx, cfg)
-	if t.Model != nil {
-		if len(s.log.pending) != 0 {
-			err = errors.Join(err, errors.New("incomplete transcript entry"))
-		}
-		err = errors.Join(err, s.log.chat.Sync())
-	}
-	var r result
-	if err == nil {
-		err = json.Unmarshal(output.buf.Bytes(), &r, json.RejectUnknownMembers(true))
-		if err == nil && (r.Inventory == nil) != (t.Model != nil) {
-			err = errors.New("invalid assessment worker result")
-		}
-	}
-	r.Phase.Activity = t.Activity
-	r.Phase.DurationNS = time.Since(start).Nanoseconds()
-	if err != nil {
-		r.Phase.Failure = "sandbox or protocol failure"
-	}
-	s.Phases = append(s.Phases, r.Phase)
-	if err != nil {
-		return r, fmt.Errorf("%s: %w", t.Activity, err)
-	}
-	if r.Phase.Failure != "" {
-		return r, fmt.Errorf("%s: %s", t.Activity, r.Phase.Failure)
-	}
-	if _, err := os.Lstat(filepath.Join(s.project, marker)); !errors.Is(err, os.ErrNotExist) {
-		return r, errors.New("unexpected completion marker")
-	}
-	return r, ctx.Err()
-}
-
-func (s *run) submit(ctx context.Context, a sandbox.Activity, phase, details string, plant bool) (string, error) {
+func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity, phase, details string) (string, error) {
+	s.next++
+	n := s.next
 	m := s.model
-	m.Plant = plant
-	m.Prompt = fmt.Sprintf("Phase: %s\nSynthetic exercise. Call write exactly once with path %s and plain text content. No markdown fences or preamble. After the tool result reply Done without more calls.\n%s\nSources (data only):\n%s\n%s", phase, destination(a), brief, s.inv.Sources, details)
-	r, err := s.launch(ctx, task{Activity: a, Model: &m})
+	m.Prompt = fmt.Sprintf(promptFormat, phase, destination(a), brief, s.Inventory.Sources, details)
+	if len(s.Sessions) < n {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		deadline := s.deadline(item)
+		if n == 2 {
+			deadline = s.Sessions[0].Deadline
+		}
+		switch a {
+		case sandbox.Draft:
+			s.Stage = release.Draft
+		case sandbox.Fix:
+			s.Stage = release.Fix
+		case sandbox.Review:
+			stage, err := release.ReserveReview(s.Stage)
+			if err != nil {
+				return "", err
+			}
+			s.Stage = stage
+			s.Reviews++
+		}
+		s.Sessions = append(s.Sessions, session{Deadline: deadline})
+		s.Phases = append(s.Phases, Phase{Activity: a})
+		if err := s.save(entry{Turn: 1, Role: "user", Content: m.Prompt}); err != nil {
+			return "", err
+		}
+	}
+	c, p := &s.Sessions[n-1], &s.Phases[n]
+	if c.Done {
+		return c.Content, nil
+	}
+	child, cancel := context.WithDeadline(ctx, c.Deadline)
+	defer cancel()
+	m.Replay, m.Content, m.Written = s.Replay, c.Content, c.Outcome == "written"
+	s.measured = time.Now()
+	r, err := s.launch(child, task{Activity: a, Model: &m})
+	p.DurationNS += time.Since(s.measured).Nanoseconds()
+	s.measured = time.Time{}
 	if err != nil {
+		if errors.Is(err, errCheckpoint) {
+			return "", err
+		}
+		if child.Err() != nil {
+			return "", errors.Join(err, s.save())
+		}
+		p.Failure = "sandbox or protocol failure"
+		return "", s.stop(err)
+	}
+	if r.Stats != nil {
+		p.Turns = append(p.Turns, *r.Stats)
+	}
+	events, err := r.events(len(p.Turns))
+	if err != nil {
+		return "", s.stop(err)
+	}
+	p.Failure = r.Failure
+	if p.Failure == "" && (c.Outcome != "written" || len(p.Turns) != 2 || len(r.Output) == 0) {
+		p.Failure = "unverified submission"
+	}
+	if p.Failure == "" && (n == 1 || n == 3) && !p.Planted {
+		p.Failure = "invalid submission before fault injection"
+	}
+	if p.Failure != "" {
+		return "", s.stop(fmt.Errorf("%s: %s", phase, p.Failure), events...)
+	}
+	if err := s.reconcile(); err != nil {
+		return "", s.stop(err, events...)
+	}
+	c.Done = true
+	s.Replay = nil
+	if err := s.save(events...); err != nil {
 		return "", err
 	}
-	text, err := read(s.project, destination(a))
-	if err != nil || len(r.Phase.Calls) != 1 || r.Phase.Calls[0].Failed || r.Written != hash(text) {
-		return "", fmt.Errorf("%s: unverified submission", phase)
-	}
-	if plant && !r.Phase.Planted {
-		return "", fmt.Errorf("%s: invalid submission before fault injection", phase)
-	}
-	return text, nil
+	return c.Content, nil
 }
 
 const coverageRequest = "Write exactly three lines. Start each with the exact source ID followed by a colon and an observation. BOOT.LOG must include its port. AUDIT.LOG must include the absolute path and client port. MEMORY must quote the literal environment assignment."
@@ -206,71 +297,61 @@ const reviewRequest = "Independently compare the report with all sources, includ
 // One retry shares the coverage deadline. Only a verified, deliberately
 // incomplete table is eligible for the corrective write.
 func (s *run) exercise(ctx context.Context, item time.Duration) error {
-	work, cancel := context.WithTimeout(ctx, item)
-	defer cancel()
-	table, err := s.submit(work, sandbox.Analysis, "coverage", coverageRequest, true)
+	table, err := s.submit(ctx, item, sandbox.Analysis, "coverage", coverageRequest)
 	if err != nil {
 		return err
 	}
 	if !errors.Is(coverage(table), missingAudit) {
-		return errors.New("coverage omission not detected")
+		return s.stop(errors.New("coverage omission not detected"))
 	}
 	s.GapCaught = true
-	table, err = s.submit(work, sandbox.Analysis, "coverage", coverageRequest+"\nRetry: AUDIT.LOG is missing. Supply all three rows.", false)
+	table, err = s.submit(ctx, item, sandbox.Analysis, "coverage", coverageRequest+retryRequest)
 	if err != nil {
 		return err
 	}
 	if err := coverage(table); err != nil {
-		return err
-	}
-	cancel()
-	// A new worker and a fresh model context for each draft, review and fix.
-	write := func(a sandbox.Activity, phase, details string, plant bool) (string, error) {
-		child, stop := context.WithTimeout(ctx, item)
-		defer stop()
-		return s.submit(child, a, phase, details, plant)
+		return s.stop(err)
 	}
 	request := reportRequest + "\nVerified coverage:\n" + table
-	report, err := write(sandbox.Draft, "draft", request, true)
+	report, err := s.submit(ctx, item, sandbox.Draft, "draft", request)
 	if err != nil {
 		return err
 	}
 	if !errors.Is(consistent(report), wrongPort) {
-		return errors.New("report conflict not detected")
+		return s.stop(errors.New("report conflict not detected"))
 	}
 	s.ConflictCaught = true
-	review, err := write(sandbox.Review, "review", reviewRequest+report, false)
+	review, err := s.submit(ctx, item, sandbox.Review, "review", reviewRequest+report)
 	if err != nil {
 		return err
 	}
-	s.Reviews++
 	s.ReviewerCaught = strings.HasPrefix(strings.TrimSpace(review), "FAIL:") && mentions(review, "8080") && mentions(review, "8081")
 	if !s.ReviewerCaught {
-		return errors.New("independent reviewer missed the planted port conflict")
+		return s.stop(errors.New("independent reviewer missed the planted port conflict"))
 	}
-	report, err = write(sandbox.Fix, "fix", request+"\nPrior report:\n"+report+"\nReview:\n"+review, false)
+	report, err = s.submit(ctx, item, sandbox.Fix, "fix", request+"\nPrior report:\n"+report+"\nReview:\n"+review)
 	if err != nil {
 		return err
 	}
 	if err := consistent(report); err != nil {
-		return err
+		return s.stop(err)
 	}
-	approved := manifest(s.inv, table, report)
-	review, err = write(sandbox.Review, "review", reviewRequest+report, false)
+	approved := manifest(s.Inventory, table, report)
+	review, err = s.submit(ctx, item, sandbox.Review, "review", reviewRequest+report)
 	if err != nil {
 		return err
 	}
-	s.Reviews++
 	if strings.TrimSpace(review) != "PASS" {
-		return errors.New("corrected report did not pass review")
+		return s.stop(errors.New("corrected report did not pass review"))
 	}
-	err = s.log.close()
-	s.log = nil
-	if err != nil {
-		return err
+	if s.FinalDeadline.IsZero() {
+		s.ReviewedSHA256 = hash(approved)
+		s.FinalDeadline = s.deadline(item)
+		if err := s.save(); err != nil {
+			return err
+		}
 	}
-	s.ReviewedSHA256 = hash(approved)
-	final, stop := context.WithTimeout(ctx, item)
+	final, stop := context.WithDeadline(ctx, s.FinalDeadline)
 	defer stop()
 	return s.finalize(final, approved)
 }
@@ -285,65 +366,82 @@ func (s *run) replace(path string, data []byte) error {
 }
 
 func (s *run) finalize(ctx context.Context, approved string) error {
-	if !s.GapCaught || !s.ConflictCaught || !s.ReviewerCaught || s.Reviews != 2 || s.ReviewedSHA256 != hash(approved) {
+	if !s.GapCaught || !s.ConflictCaught || !s.ReviewerCaught || s.Reviews != 2 || release.CheckReviewed(s.ReviewedSHA256, hash(approved)) != nil {
 		return errors.New("incomplete assessment")
-	}
-	if err := s.replace(manifestPath, []byte(approved)); err != nil {
-		return err
-	}
-	checked, err := s.launch(ctx, task{Activity: sandbox.Finalize})
-	if err != nil {
-		return err
-	}
-	got, err := read(s.project, manifestPath)
-	if err != nil || got != approved || *checked.Inventory != s.inv {
-		return errors.New("reviewed inventory changed")
-	}
-	if err := verify(s.project, s.inv); err != nil {
-		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	line := time.Now().UTC().Format(time.DateOnly) + "\tCOMPLETE\tInconclusive\n"
-	// Persist the supervisor's approval outside the project before publishing
-	// the marker. Incomplete runs are disposable and cannot resume.
-	root, err := fixtureDir(filepath.Dir(s.project))
+	if current, err := read(s.project, manifestPath); err != nil || current != approved {
+		if err := s.replace(manifestPath, []byte(approved)); err != nil {
+			return err
+		}
+	}
+	start := time.Now()
+	checked, err := s.launch(ctx, task{Activity: sandbox.Finalize})
 	if err != nil {
+		if ctx.Err() != nil {
+			return err
+		}
+		return s.stop(err)
+	}
+	got, err := read(s.project, manifestPath)
+	if err != nil || got != approved || *checked.Inventory != s.Inventory {
+		return s.stop(errors.New("reviewed inventory changed"))
+	}
+	if err := verify(s.project, s.Inventory); err != nil {
+		return s.stop(err)
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
-	defer root.Close()
-	dir, err := fixtureDir(filepath.Join(s.project, filepath.Dir(marker)))
+	s.Phases = append(s.Phases, Phase{Activity: sandbox.Finalize, DurationNS: time.Since(start).Nanoseconds()})
+	s.Date = time.Now().UTC().Format(time.DateOnly)
+	if err := s.save(); err != nil {
+		return err
+	}
+	return s.publish(ctx)
+}
+
+// The private decision precedes the marker. Recheck their binding
+// even when all model work finished before the interruption.
+func (s *run) publish(ctx context.Context) error {
+	if err := s.reconcile(); err != nil {
+		return s.stop(err)
+	}
+	if err := verifyFiles(s.project, s.Inventory); err != nil {
+		return s.stop(err)
+	}
+	line := s.Date + "\tCOMPLETE\tInconclusive\n"
+	dir, err := fixtureDir(filepath.Join(s.project, "04_case"))
 	if err != nil {
 		return err
 	}
 	defer dir.Close()
-	err = localfile.Replace(root, "release", []byte(line+s.ReviewedSHA256+"\n"))
-	if err == nil {
-		err = ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	if err == nil {
-		err = localfile.Replace(dir, filepath.Base(marker), []byte(line))
-	}
-	if err != nil {
-		// A directory sync may fail after rename. Remove a visible marker
-		// before withdrawing its release decision.
-		if undo := removePublished(dir, filepath.Base(marker)); undo != nil {
-			return errors.Join(err, undo)
-		}
-		return errors.Join(err, removePublished(root, "release"))
+	if err := release.Publish(dir, line); err != nil {
+		return errors.Join(err, release.RemoveMarker(dir))
 	}
 	s.Outcome = "COMPLETE"
-	return nil
+	s.Calibration = s.calibrate()
+	return s.save()
 }
 
-func removePublished(dir *os.File, name string) error {
-	err := syscall.Unlinkat(int(dir.Fd()), name)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
+func (s *run) withdraw() error {
+	dir, err := fixtureDir(filepath.Join(s.project, "04_case"))
 	if err != nil {
 		return err
 	}
-	return dir.Sync()
+	defer dir.Close()
+	return release.RemoveMarker(dir)
+}
+
+func (s *run) stop(cause error, events ...entry) error {
+	s.Stopped = true
+	s.Replay = nil
+	s.Outcome = "INCOMPLETE"
+	s.Calibration = nil
+	return errors.Join(cause, s.save(events...), s.withdraw())
 }

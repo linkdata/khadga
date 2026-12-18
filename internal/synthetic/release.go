@@ -6,21 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"syscall"
 	"time"
 
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 )
 
-const (
-	marker   = "REPORT_DONE"
-	manifest = "cited-files.sha256"
-
-	draftStage  = "draft"
-	firstReview = "first_review"
-	fixStage    = "fix"
-	finalReview = "final_review"
-)
+const manifest = "cited-files.sha256"
 
 // The synthetic report fixture is separate from the S.1 item. An accepted
 // export is a prerequisite, never approval of a report citing that export.
@@ -38,21 +30,7 @@ func (r *releaseRecord) reset() {
 	r.Reviewed, r.Outcome, r.Date, r.Verdict = "", incomplete, "", ""
 }
 
-var (
-	errReviewLimit  = errors.New("independent review limit reached")
-	errReviewFailed = errors.New("independent review did not pass")
-)
-
-func (s *session) removeMarker() error {
-	err := syscall.Unlinkat(int(s.base.Fd()), marker)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	return s.base.Sync()
-}
+var errReviewFailed = errors.New("independent review did not pass")
 
 // Invalidate approval durably before any writer is given access. Restoring
 // old bytes after a detected change must not resurrect the previous review.
@@ -64,7 +42,7 @@ func (s *session) revokeRelease() error {
 	if s.Release != nil {
 		s.Release.reset()
 	}
-	return s.removeMarker()
+	return release.RemoveMarker(s.base)
 }
 
 func (s *session) reportDir(create bool) (*os.File, error) {
@@ -104,17 +82,17 @@ func (s *session) beginReport(checks assessment) error {
 		return errors.New("report requires accepted synthetic work")
 	}
 	if s.Release != nil {
-		return errReviewLimit
+		return release.ErrReviewLimit
 	}
-	s.Release = &releaseRecord{Stage: draftStage, Checks: checks}
+	s.Release = &releaseRecord{Stage: release.Draft, Checks: checks}
 	return s.prepareWriter()
 }
 
 func (s *session) beginFix() error {
-	if !s.reportEligible() || s.Release == nil || s.Release.Stage != firstReview {
-		return errReviewLimit
+	if !s.reportEligible() || s.Release == nil || s.Release.Stage != release.FirstReview {
+		return release.ErrReviewLimit
 	}
-	s.Release.Stage = fixStage
+	s.Release.Stage = release.Fix
 	return s.prepareWriter()
 }
 
@@ -172,16 +150,11 @@ func (s *session) checkReport() (releaseCheck, error) {
 // pre-existing review file or worker-supplied digest can grant approval.
 func (s *session) reviewReport(ctx context.Context, review func(context.Context) error) error {
 	if s.Release == nil {
-		return errors.Join(errors.New("no report"), s.removeMarker())
+		return errors.Join(errors.New("no report"), release.RemoveMarker(s.base))
 	}
-	var stage string
-	switch s.Release.Stage {
-	case draftStage:
-		stage = firstReview
-	case fixStage:
-		stage = finalReview
-	default:
-		return errReviewLimit
+	stage, err := release.ReserveReview(s.Release.Stage)
+	if err != nil {
+		return err
 	}
 	if review == nil {
 		return errors.New("missing independent reviewer")
@@ -218,7 +191,7 @@ func (s *session) reviewReport(ctx context.Context, review func(context.Context)
 }
 
 func (s *session) reviewPassed() error {
-	result, err := readFile(s.base, "review.md", 64)
+	result, err := localfile.Read(s.base, "review.md", 64)
 	if err != nil || string(result) != "PASS\n" {
 		return errors.Join(errReviewFailed, err)
 	}
@@ -253,9 +226,9 @@ func (s *session) reviewCycle(ctx context.Context, review, fix func(context.Cont
 		return nil
 	}
 	// On restart an interrupted first review has already spent its slot.
-	if s.Release.Stage != firstReview {
+	if s.Release.Stage != release.FirstReview {
 		err := s.reviewReport(ctx, review)
-		if !errors.Is(err, errReviewFailed) || s.Release.Stage == finalReview {
+		if !errors.Is(err, errReviewFailed) || s.Release.Stage == release.FinalReview {
 			return err
 		}
 	}
@@ -276,8 +249,8 @@ func (s *session) reviewedReport() (releaseCheck, error) {
 	if err != nil {
 		return releaseCheck{}, err
 	}
-	if check.binding != s.Release.Reviewed {
-		return releaseCheck{}, errors.New("fresh independent review required")
+	if err := release.CheckReviewed(s.Release.Reviewed, check.binding); err != nil {
+		return releaseCheck{}, err
 	}
 	return check, s.reviewPassed()
 }
@@ -288,7 +261,7 @@ func (s *session) finalizeReport(ctx context.Context, now time.Time, verify func
 	if s.Release != nil && s.Release.Outcome != incomplete {
 		return s.publishReport(false)
 	}
-	if err := s.removeMarker(); err != nil {
+	if err := release.RemoveMarker(s.base); err != nil {
 		return err
 	}
 	if s.Release == nil {
@@ -348,7 +321,7 @@ func (s *session) publishReport(persist bool) error {
 		return s.invalidateReport(err)
 	}
 	defer dir.Close()
-	hashes, err := readFile(dir, manifest, 1024)
+	hashes, err := localfile.Read(dir, manifest, 1024)
 	if err != nil || string(hashes) != check.hashes {
 		return s.invalidateReport(errors.Join(errors.New("mandatory manifest verification failed"), err))
 	}
@@ -358,8 +331,5 @@ func (s *session) publishReport(persist bool) error {
 		}
 	}
 	line := fmt.Sprintf("%s\t%s\t%s\n", r.Date, r.Outcome, r.Verdict)
-	if data, err := readFile(s.base, marker, 16<<10); err == nil && string(data) == line {
-		return nil
-	}
-	return localfile.Replace(s.base, marker, []byte(line))
+	return release.Publish(s.base, line)
 }

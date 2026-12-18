@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 )
 
 const (
@@ -236,7 +237,7 @@ func TestFreshReviewRequired(t *testing.T) {
 				t.Fatal("released without fresh review")
 			}
 			assertIncomplete(t, root)
-			if s.Release.Stage == firstReview {
+			if s.Release.Stage == release.FirstReview {
 				if err := s.beginFix(); err != nil {
 					t.Fatal(err)
 				}

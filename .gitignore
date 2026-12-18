@@ -51,6 +51,9 @@ local.conf
 # Scratch runs, supervisor records and case data
 khadga-synthetic-*/
 run.json
+chat.jsonl
+metrics.json
+monitor.txt
 *.log
 case-brief.md
 evidence/

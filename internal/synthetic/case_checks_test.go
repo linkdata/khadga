@@ -18,13 +18,14 @@ import (
 	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
 func checkPlan(t *testing.T, s *session, plan []caseCheck, status string, count int) {
 	t.Helper()
 	root := s.root.Name()
-	if err := localfile.Replace(s.base, marker, []byte("stale\n")); err != nil {
+	if err := localfile.Replace(s.base, release.Marker, []byte("stale\n")); err != nil {
 		t.Fatal(err)
 	}
 	err := s.runChecks(t.Context(), plan, false)

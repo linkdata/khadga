@@ -29,6 +29,15 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
+func privateRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	if err := os.Chmod(root, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
 func TestSandboxAssessment(t *testing.T) {
 	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
 		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
@@ -39,7 +48,7 @@ func TestSandboxAssessment(t *testing.T) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 		defer cancel()
-		root := t.TempDir()
+		root := privateRoot(t)
 		got, err := Run(ctx, root, guest, cfg, Options{})
 		return filepath.Join(root, "project"), got, err
 	}
@@ -138,7 +147,7 @@ func TestAssessmentRefusesUnreviewedChanges(t *testing.T) {
 	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
 		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
 	}
-	root := t.TempDir()
+	root := privateRoot(t)
 	project := filepath.Join(root, "project")
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
@@ -161,7 +170,17 @@ func TestAssessmentRefusesUnreviewedChanges(t *testing.T) {
 		{"changed after approval", "PASS", hash(manifestAtReview), strings.Replace(testReport, "guest", "system", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := run{project: project, binary: binary, inv: inv, Metrics: Metrics{Outcome: "INCOMPLETE", GapCaught: true, ConflictCaught: true, ReviewerCaught: true, Reviews: 2, ReviewedSHA256: tc.approved}}
+			s := run{project: project, binary: binary, record: record{Inventory: inv, Metrics: Metrics{Outcome: "INCOMPLETE", GapCaught: true, ConflictCaught: true, ReviewerCaught: true, Reviews: 2, ReviewedSHA256: tc.approved}}}
+			s.root, err = fixtureDir(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.root.Close()
+			s.log, err = openTranscript(t.TempDir(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.log.close()
 			for path, text := range map[string]string{coveragePath: testTable, reportPath: tc.report, reviewPath: tc.review} {
 				if err := s.replace(path, []byte(text)); err != nil {
 					t.Fatal(err)

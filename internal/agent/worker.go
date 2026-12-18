@@ -64,7 +64,7 @@ func AttemptWithLimits(ctx context.Context, model Model, prompt, outputPath stri
 		if err != nil {
 			return err
 		}
-		calls, err := validateBatch(output, outputPath, seen, maxCalls)
+		calls, err := ValidateBatch(output, outputPath, seen, maxCalls)
 		if err != nil {
 			return err
 		}
@@ -107,9 +107,9 @@ func AttemptWithLimits(ctx context.Context, model Model, prompt, outputPath stri
 	return ErrTurnLimit
 }
 
-// Check the entire turn before giving the first call to a tool. Any error
+// ValidateBatch checks the entire turn before dispatching any calls. Any error
 // ends the attempt, including its set of used call IDs.
-func validateBatch(output []jsontext.Value, path string, seen map[string]bool, maxCalls int) ([]Write, error) {
+func ValidateBatch(output []jsontext.Value, path string, seen map[string]bool, maxCalls int) ([]Write, error) {
 	var calls []Write
 	var answer bool
 	for _, raw := range output {

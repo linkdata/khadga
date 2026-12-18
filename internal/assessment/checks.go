@@ -112,6 +112,10 @@ func verify(project string, inv Inventory) error {
 	if _, err := os.Lstat(filepath.Join(project, marker)); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("unexpected completion marker")
 	}
+	return verifyFiles(project, inv)
+}
+
+func verifyFiles(project string, inv Inventory) error {
 	table, err := read(project, coveragePath)
 	if err != nil || coverage(table) != nil {
 		return errors.New("coverage check failed")

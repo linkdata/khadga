@@ -3,9 +3,10 @@
 package assessment
 
 import (
+	"bufio"
 	"context"
 	"crypto/sha256"
-	"encoding/json/v2"
+	"encoding/json/jsontext"
 	"errors"
 	"fmt"
 	"io"
@@ -14,16 +15,18 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/agent"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/responses"
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
 const (
-	coveragePath = "04_case/exports/coverage.txt"
-	reportPath   = "05_report/assessment.md"
-	reviewPath   = "04_case/review.md"
-	manifestPath = "05_report/cited-files.sha256"
-	marker       = "04_case/REPORT_DONE"
+	callsPerSession = 1
+	coveragePath    = "04_case/exports/coverage.txt"
+	reportPath      = "05_report/assessment.md"
+	reviewPath      = "04_case/review.md"
+	manifestPath    = "05_report/cited-files.sha256"
+	marker          = "04_case/" + release.Marker
 )
 
 type task struct {
@@ -33,13 +36,15 @@ type task struct {
 
 // Only the selected observations and the inner relay are visible here.
 type modelTask struct {
-	Chat        bool   `json:"chat"`
-	ID          string `json:"id"`
-	Port        int    `json:"port"`
-	FirstOutput int64  `json:"first_output_ns"`
-	Turns       int    `json:"turns"`
-	Prompt      string `json:"prompt"`
-	Plant       bool   `json:"plant"`
+	Chat        bool             `json:"chat"`
+	ID          string           `json:"id"`
+	Port        int              `json:"port"`
+	FirstOutput int64            `json:"first_output_ns"`
+	Turns       int              `json:"turns"`
+	Prompt      string           `json:"prompt"`
+	Replay      []jsontext.Value `json:"replay,omitempty"`
+	Content     string           `json:"content,omitempty"`
+	Written     bool             `json:"written,omitzero"`
 }
 
 type Tool struct {
@@ -59,9 +64,13 @@ type Phase struct {
 }
 
 type result struct {
-	Inventory *Inventory `json:"inventory,omitempty"`
-	Phase     Phase      `json:"phase"`
-	Written   string     `json:"written,omitempty"`
+	Request   bool             `json:"request,omitzero"`
+	Inventory *Inventory       `json:"inventory,omitempty"`
+	ID        string           `json:"call_id,omitempty"`
+	Tool      *Tool            `json:"tool,omitempty"`
+	Output    []jsontext.Value `json:"output,omitempty"`
+	Stats     *responses.Stats `json:"stats,omitempty"`
+	Failure   string           `json:"failure,omitempty"`
 }
 
 func destination(a sandbox.Activity) string {
@@ -80,7 +89,8 @@ func destination(a sandbox.Activity) string {
 // A validation or finalization worker never starts a model client.
 func Worker(ctx context.Context) error {
 	var t task
-	if err := json.UnmarshalRead(io.LimitReader(os.Stdin, 128<<10), &t, json.RejectUnknownMembers(true)); err != nil {
+	in := bufio.NewReader(os.Stdin)
+	if err := receive(in, &t); err != nil {
 		return errors.New("invalid assessment task")
 	}
 	if err := sandbox.SelfTest(t.Activity, t.Model != nil); err != nil {
@@ -103,11 +113,11 @@ func Worker(ctx context.Context) error {
 		if destination(t.Activity) == "" || t.Model == nil || t.Model.ID == "" || t.Model.FirstOutput <= 0 || t.Model.Turns < 1 {
 			return errors.New("invalid model task")
 		}
-		if err := out.attempt(ctx, t.Activity, t.Model); err != nil {
-			out.Phase.Failure = failure(err)
+		if err := out.attempt(ctx, t.Activity, t.Model, in); err != nil {
+			out.Failure = failure(err)
 		}
 	}
-	return json.MarshalWrite(os.Stdout, out)
+	return send(os.Stdout, out)
 }
 
 func failure(err error) string {
@@ -134,7 +144,35 @@ func failure(err error) string {
 	}
 }
 
-func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask) error {
+// Replay the saved first response through the same batch validator and
+// history builder, without a second request or a second call allowance.
+type sessionModel struct {
+	agent.Model
+	in     *bufio.Reader
+	replay []jsontext.Value
+	out    *result
+}
+
+func (m *sessionModel) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
+	if m.replay != nil {
+		items := m.replay
+		m.replay = nil
+		return items, nil
+	}
+	// A lost request still spends its slot. Replaying a saved response does not.
+	if err := send(os.Stdout, result{Request: true}); err != nil {
+		return nil, err
+	}
+	var approved bool
+	if err := receive(m.in, &approved); err != nil || !approved {
+		return nil, agent.ErrTurnLimit
+	}
+	items, err := m.Model.Turn(ctx, input, tools)
+	m.out.Output = items
+	return items, err
+}
+
+func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask, in *bufio.Reader) error {
 	serve := sandbox.ServeRelay
 	if m.Chat {
 		serve = sandbox.ServeChatRelay
@@ -145,42 +183,46 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 	}
 	defer stop()
 	client := responses.NewWithFirstOutput(url, m.ID, nil, time.Duration(m.FirstOutput))
-	if err := client.Measure(contextBudget, func(s responses.Stats) {
-		out.Phase.Turns = append(out.Phase.Turns, s)
-	}); err != nil {
+	if err := client.Measure(contextBudget, func(s responses.Stats) { out.Stats = &s }); err != nil {
 		return err
 	}
-	var model agent.Model = client
+	model := sessionModel{Model: client, in: in, replay: m.Replay, out: out}
 	if m.Chat {
-		model = responses.Chat{Client: client}
+		model.Model = responses.Chat{Client: client}
 	}
-	rec := &recordingModel{Model: model, send: sendEntry}
-	return agent.AttemptWithLimits(ctx, rec, m.Prompt, destination(a), m.Turns, 1, func(c agent.Write) (string, error) {
-		start := time.Now()
-		call := Tool{Turn: c.Turn, Failed: true}
-		defer func() {
-			call.DurationNS = time.Since(start).Nanoseconds()
-			out.Phase.Calls = append(out.Phase.Calls, call)
-		}()
+	return agent.AttemptWithLimits(ctx, &model, m.Prompt, destination(a), m.Turns, callsPerSession, func(c agent.Write) (string, error) {
+		if m.Written {
+			return "written", nil
+		}
 		if len(c.Content) > maxText || strings.TrimSpace(c.Content) == "" {
 			return "", errors.New("expected one bounded submission")
 		}
-		content := c.Content
-		if m.Plant {
-			content, out.Phase.Planted = plant(a, content)
-		}
-		call.Bytes = len(content)
-		if out.Phase.Planted {
-			if err := sendEntry(entry{Turn: c.Turn, Role: "injection", ID: c.ID, Path: c.Path, Content: content}); err != nil {
+		if m.Replay == nil {
+			out.ID = c.ID
+			if err := send(os.Stdout, out); err != nil {
+				return "", err
+			}
+			*out = result{}
+			// The supervisor returns the exact (possibly faulted) bytes only
+			// after durably recording the validated call and its intent.
+			if err := receive(in, &m.Content); err != nil {
 				return "", err
 			}
 		}
-		if err := sandbox.Write(a, c.Path, content); err != nil {
-			return "", errors.Join(err, sendEntry(entry{Turn: c.Turn, Role: "tool_error", ID: c.ID, Content: "write failed"}))
+		if len(m.Content) == 0 || len(m.Content) > maxText {
+			return "", errors.New("invalid write authorization")
 		}
-		call.Failed = false
-		out.Written = hash(content)
-		return "written", sendEntry(entry{Turn: c.Turn, Role: "tool", ID: c.ID, Content: "written"})
+		start := time.Now()
+		err := sandbox.Write(a, c.Path, m.Content)
+		call := Tool{Turn: c.Turn, Bytes: len(m.Content), Failed: err != nil, DurationNS: time.Since(start).Nanoseconds()}
+		if sendErr := send(os.Stdout, result{ID: c.ID, Tool: &call}); sendErr != nil {
+			return "", sendErr
+		}
+		var ack string
+		if receive(in, &ack) != nil || ack != c.ID {
+			return "", errors.New("missing write receipt")
+		}
+		return "written", err
 	})
 }
 

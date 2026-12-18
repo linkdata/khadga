@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 )
 
 func TestOneReviewCorrection(t *testing.T) {
@@ -35,14 +36,14 @@ func TestOneReviewCorrection(t *testing.T) {
 				last = ctx
 				order += kind
 				r := saved(t, root).Release
-				if r.Stage != map[string]string{"R": firstReview, "RF": fixStage, "RFR": finalReview}[order] || r.Outcome != incomplete {
+				if r.Stage != map[string]string{"R": "first_review", "RF": "fix", "RFR": "final_review"}[order] || r.Outcome != incomplete {
 					t.Fatalf("session not reserved before %s: %+v", order, r)
 				}
 				missing(t, project, markerPath)
 			}
 			review := func(ctx context.Context) error {
 				phase(ctx, "R")
-				prior, err := readFile(s.base, "review.md", 64)
+				prior, err := localfile.Read(s.base, "review.md", 64)
 				if err != nil || len(prior) != 0 {
 					t.Fatal("previous review leaked into new session")
 				}
@@ -104,10 +105,10 @@ func TestOneReviewCorrection(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer restarted.close()
-			if err := restarted.reviewCycle(t.Context(), review, fix); !errors.Is(err, errReviewLimit) {
+			if err := restarted.reviewCycle(t.Context(), review, fix); !errors.Is(err, release.ErrReviewLimit) {
 				t.Fatalf("review after restart: %v", err)
 			}
-			if err := restarted.beginReport(restarted.Release.Checks); !errors.Is(err, errReviewLimit) {
+			if err := restarted.beginReport(restarted.Release.Checks); !errors.Is(err, release.ErrReviewLimit) {
 				t.Fatalf("reopened writer after final rejection: %v", err)
 			}
 			if err := restarted.finalizeReport(t.Context(), reportTime, verifyFixture); err == nil || order != "RFR" {
@@ -146,7 +147,7 @@ func TestCaseDeadlineCoversRelease(t *testing.T) {
 				}
 				review := func(ctx context.Context) error {
 					name, result := "review", "FAIL\n"
-					if s.Release.Stage == finalReview {
+					if s.Release.Stage == release.FinalReview {
 						name, result = "final review", "PASS\n"
 					}
 					if err := run(ctx, name); err != nil {
@@ -181,10 +182,10 @@ func TestReviewInterruptedAfterAcceptance(t *testing.T) {
 	})
 	pausedRecord := saved(t, root)
 	if !errors.Is(err, context.Canceled) || pausedRecord.Status != paused || pausedRecord.Reason != "interrupted" ||
-		pausedRecord.Accepted != digest([]byte(expected)) || pausedRecord.Release.Stage != firstReview {
+		pausedRecord.Accepted != digest([]byte(expected)) || pausedRecord.Release.Stage != release.FirstReview {
 		t.Fatalf("interrupted review: %+v, %v", pausedRecord, err)
 	}
-	if err := s.beginFix(); !errors.Is(err, errReviewLimit) || s.Release.Stage != firstReview {
+	if err := s.beginFix(); !errors.Is(err, release.ErrReviewLimit) || s.Release.Stage != release.FirstReview {
 		t.Fatal("paused run started a fix")
 	}
 	assertIncomplete(t, root)
@@ -200,14 +201,14 @@ func TestReviewInterruptedAfterAcceptance(t *testing.T) {
 	if resumed.Run.Status != running || resumed.Status != accepted || resumed.Attempts != 1 || resumed.Accepted != pausedRecord.Accepted {
 		t.Fatalf("restart lost verified item: %+v", resumed.record)
 	}
-	if err := resumed.reviewReport(t.Context(), verifyFixture); !errors.Is(err, errReviewLimit) {
+	if err := resumed.reviewReport(t.Context(), verifyFixture); !errors.Is(err, release.ErrReviewLimit) {
 		t.Fatal("started second review without a fix")
 	}
 	fixes := 0
 	err = resumed.reviewCycle(t.Context(), func(context.Context) error {
 		return localfile.Replace(resumed.base, "review.md", []byte("PASS\n"))
 	}, func(context.Context) error { fixes++; return nil })
-	if err != nil || fixes != 1 || resumed.Release.Stage != finalReview {
+	if err != nil || fixes != 1 || resumed.Release.Stage != release.FinalReview {
 		t.Fatalf("resumed correction: %d fixes, %+v, %v", fixes, resumed.Release, err)
 	}
 }

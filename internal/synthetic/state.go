@@ -14,6 +14,7 @@ import (
 
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -99,8 +100,8 @@ func (r record) valid(identity string, cfg runConfig) bool {
 	}
 	if rel := r.Release; rel != nil {
 		switch rel.Stage {
-		case firstReview, finalReview:
-		case draftStage, fixStage:
+		case release.FirstReview, release.FinalReview:
+		case release.Draft, release.Fix:
 			if rel.Reviewed != "" || rel.Outcome != incomplete {
 				return false
 			}
@@ -174,7 +175,7 @@ func (s *session) prepare(opt Options) error {
 		return fmt.Errorf("lock synthetic run: %w", err)
 	}
 	if opt.Resume {
-		data, err := readFile(s.root, "run.json", maxRecordSize)
+		data, err := localfile.Read(s.root, "run.json", maxRecordSize)
 		if err != nil {
 			return err
 		}
@@ -187,7 +188,7 @@ func (s *session) prepare(opt Options) error {
 			s.Limits = (Options{}).config().snapshot(limits.Item, 0)
 			if s.Release != nil {
 				// Old records cannot prove there is a correction left.
-				s.Release.Stage = finalReview
+				s.Release.Stage = release.FinalReview
 			}
 		}
 		// Earlier records had only the S.1 decision.

@@ -13,6 +13,7 @@ import (
 
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/release"
 	"github.com/linkdata/khadga/internal/settings"
 )
 
@@ -83,7 +84,7 @@ func (s *session) progress() string {
 // rendering it is repaired from run.json without another attempt.
 func (s *session) render() error {
 	line := s.progress() + "\n"
-	if data, err := readFile(s.base, "progress.md", 1024); err == nil && string(data) == line {
+	if data, err := localfile.Read(s.base, "progress.md", 1024); err == nil && string(data) == line {
 		return nil
 	}
 	return localfile.Replace(s.base, "progress.md", []byte(line))
@@ -120,7 +121,7 @@ func (s *session) finish(status, reason string, cause error) error {
 // evidence that the worker finished or the independent check passed.
 func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 	if s.releaseOutcome() == incomplete {
-		if err := s.removeMarker(); err != nil {
+		if err := release.RemoveMarker(s.base); err != nil {
 			return true, err
 		}
 	}
@@ -141,7 +142,7 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 	case ctx.Err() != nil && s.Status != accepted && s.Status != blocked:
 		return true, s.interrupt(ctx)
 	case ctx.Err() != nil:
-		return true, errors.Join(ctx.Err(), s.removeMarker())
+		return true, errors.Join(ctx.Err(), release.RemoveMarker(s.base))
 	case err != nil:
 		return true, s.finish(stopped, "invalid export inventory", err)
 	case s.Accepted != "" && actual != s.Accepted:

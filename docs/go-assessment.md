@@ -5,18 +5,10 @@ Linux guest capture, creates a FAT12 image and runs six model sessions in
 separate Linux sandboxes. Do not supply real case data. The default model is
 a local stub. The opt-in Linux tests also use only generated inputs and stubs.
 
-## Try it offline
+## Prepare the input
 
-Build the [static binary](../README.md#run-the-synthetic-item). For a quick
-smoke test, use the same minimal marker fixture as the integration tests.
-
-```sh
-guest=$(mktemp -d)
-printf 'ISFTEST-READY\n' > "$guest/serial.log"
-printf '%s\n' 'ISFTEST_ENV=envmarker42' 'ISFTEST-KMSG test kernel log line' \
-    '/tmp/isftest-open.txt' > "$guest/mem.raw"
-"$out/khadga" assess -guest "$guest" -keep
-```
+Follow the [examiner’s guide](../README.md) for a quick offline test.
+The two small files in that example exercise the checks without a VM.
 
 For measurements use the actual `serial.log` and `mem.raw` from the
 `linux-isf-tools/tests/e2e` QEMU guest. Capture RAM after the guest's boot
@@ -34,7 +26,7 @@ Neither raw RAM nor arbitrary serial output is sent to the model.
 ## Use a private model
 
 Get operator approval before using a shared model server. Set the private
-[local settings](../README.md#local-settings) to the HTTPS host, port and
+[local settings](settings.md) to the HTTPS host, port and
 model ID. Pipe a bearer token from a trusted credential helper into
 `khadga assess -guest DIR -gateway -keep`. Keep credentials out of command
 arguments, source files and logs. Only the supervisor reads the token.
@@ -63,7 +55,7 @@ retention policy.
 3. A new reviewer must approve the corrected report. The supervisor binds
    that approval to the SHA-256 manifest of the report, coverage, brief,
    disk, RAM and serial log. A read-only worker reopens the files. The
-   supervisor checks the result, saves a private release record and writes
+   supervisor checks the result, saves the decision in `run.json` and writes
    `04_case/REPORT_DONE`. An incomplete exercise earns no marker.
 
 ## Monitor and retain the chat
@@ -85,11 +77,45 @@ may have no completed output to record.
 
 To follow the same stream from another terminal, run
 `tail -n +1 -f DIR/chat.jsonl` using the printed directory. Keep this log
-and `metrics.json` private. Without `-keep`, the CLI removes the project
-and images on exit. The chat, measurements and any release record remain.
-With `-keep` you can also inspect the completed project. Each exercise
-starts fresh. Only the [single-item command](../README.md#restart-a-synthetic-run)
-supports resume.
+and both `metrics.json` and `run.json` private. The supervisor updates the
+measurements throughout the run. The checkpoint can contain the current
+model response needed to replay a tool exchange.
+
+## Resume an assessment
+
+Use the directory printed on stderr, one level above `project/`.
+
+```sh
+khadga assess -resume DIR
+```
+
+For a gateway run, repeat `-gateway` and the original protocol choice
+(`-chat` if used). Supply a fresh credential on stdin. The model settings
+and limits must match. Omit `-guest` and `-keep`. Resume uses the existing
+private directory and keeps the project. Only one supervisor can use it
+at a time.
+
+A fresh run becomes restartable after the initial read-only inventory
+and first checkpoint. Failed and interrupted projects are then kept
+automatically. A stopped assessment remains available for inspection.
+A successful fresh run removes the project and images unless you used
+`-keep`. The chat, measurements and private record remain.
+
+On restart the supervisor finishes any interrupted chat append, records
+the interruption and checks the inventory and earlier submissions. A
+pending write can proceed only from its original file state. If the
+intended bytes are already present, the supervisor records the missing
+receipt and skips the write. A partial write or unexpected change stops
+the assessment. Replay uses the original call ID and preserves the
+distinction between the model proposal and a planted fault.
+
+Time spent offline counts against the case and current item deadlines.
+The coverage retry shares its original deadline. A request interrupted
+in flight still spends its reserved turn. Restarting cannot grant more
+turns, writes, corrections or reviews. A completed run with its project
+retained needs no model requests to restore a missing `04_case/REPORT_DONE`. The supervisor
+rechecks the reviewed files and restores the original release date only
+if approval still holds.
 
 ## Interpret the measurements
 

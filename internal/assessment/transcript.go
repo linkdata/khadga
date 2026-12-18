@@ -1,9 +1,7 @@
 package assessment
 
 import (
-	"bytes"
-	"context"
-	"encoding/json/jsontext"
+	"bufio"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,16 +9,16 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
-	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/localfile"
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
-// Only completed output items, never request headers, encrypted fields or
-// raw gateway events, cross the worker's transcript pipe.
+// Keep request headers, encrypted fields and raw gateway events out of the log.
 type entry struct {
 	Turn    int    `json:"turn"`
 	Role    string `json:"role"`
@@ -30,84 +28,59 @@ type entry struct {
 	Content string `json:"content"`
 }
 
-type recordingModel struct {
-	agent.Model
-	turn int
-	send func(entry) error
-}
-
-func (m *recordingModel) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	m.turn++
-	items, err := m.Model.Turn(ctx, input, tools)
-	if err != nil {
-		return nil, err
-	}
-	for _, raw := range items {
-		if err := m.record(raw); err != nil {
-			return nil, err
+func (r result) events(turn int) ([]entry, error) {
+	var entries []entry
+	add := func(role, text string) {
+		if text != "" {
+			entries = append(entries, entry{Turn: turn, Role: role, Content: text})
 		}
 	}
-	return items, nil
-}
-
-func (m *recordingModel) record(raw jsontext.Value) error {
 	type part struct {
 		Text string `json:"text"`
 	}
-	var item struct {
-		Type      string `json:"type"`
-		ID        string `json:"call_id"`
-		Name      string `json:"name"`
-		Arguments string `json:"arguments"`
-		Text      string `json:"chat_text"`
-		Reasoning string `json:"reasoning_content"`
-		Content   []part `json:"content"`
-		Summary   []part `json:"summary"`
-	}
-	if err := json.Unmarshal(raw, &item); err != nil {
-		return err
-	}
-	send := func(role, text string) error {
-		if text == "" {
-			return nil
+	for _, raw := range r.Output {
+		var item struct {
+			Type      string `json:"type"`
+			ID        string `json:"call_id"`
+			Name      string `json:"name"`
+			Arguments string `json:"arguments"`
+			Text      string `json:"chat_text"`
+			Reasoning string `json:"reasoning_content"`
+			Content   []part `json:"content"`
+			Summary   []part `json:"summary"`
 		}
-		return m.send(entry{Turn: m.turn, Role: role, Content: text})
-	}
-	if err := send("reasoning", item.Reasoning); err != nil {
-		return err
-	}
-	switch item.Type {
-	case "reasoning":
-		for _, p := range item.Summary {
-			if err := send("reasoning_summary", p.Text); err != nil {
-				return err
+		if err := json.Unmarshal(raw, &item); err != nil {
+			return nil, errors.New("invalid model output")
+		}
+		add("reasoning", item.Reasoning)
+		switch item.Type {
+		case "reasoning":
+			for _, p := range item.Summary {
+				add("reasoning_summary", p.Text)
 			}
-		}
-		for _, p := range item.Content {
-			if err := send("reasoning", p.Text); err != nil {
-				return err
+			for _, p := range item.Content {
+				add("reasoning", p.Text)
 			}
-		}
-	case "message":
-		for _, p := range item.Content {
-			if err := send("assistant", p.Text); err != nil {
-				return err
+		case "message":
+			for _, p := range item.Content {
+				add("assistant", p.Text)
 			}
+		case "function_call":
+			add("assistant", item.Text)
+			var args struct {
+				Path    string `json:"path"`
+				Content string `json:"content"`
+			}
+			e := entry{Turn: turn, Role: "call", ID: item.ID, Name: item.Name}
+			if json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
+				e.Role, e.Content = "invalid_call", item.Arguments
+			} else {
+				e.Path, e.Content = args.Path, args.Content
+			}
+			entries = append(entries, e)
 		}
-	case "function_call":
-		if err := send("assistant", item.Text); err != nil {
-			return err
-		}
-		var args struct {
-			Path    string `json:"path"`
-			Content string `json:"content"`
-		}
-		if json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
-			return m.send(entry{Turn: m.turn, Role: "invalid_call", ID: item.ID, Name: item.Name, Content: item.Arguments})
-		}
-		return m.send(entry{Turn: m.turn, Role: "call", ID: item.ID, Name: item.Name, Path: args.Path, Content: args.Content})
 	}
-	return nil
+	return entries, nil
 }
 
 // The supervisor owns a single ordered log outside the worker mount.
@@ -115,10 +88,20 @@ func (m *recordingModel) record(raw jsontext.Value) error {
 type transcript struct {
 	chat     *os.File
 	sequence int
+	last     entry
 	monitor  io.Writer
 	session  int
 	activity sandbox.Activity
-	pending  []byte
+}
+
+const maxEventBytes = 2 * limits.StreamBytes
+
+type chatEvent struct {
+	Sequence int              `json:"sequence"`
+	Time     time.Time        `json:"time"`
+	Session  int              `json:"session"`
+	Activity sandbox.Activity `json:"activity"`
+	entry
 }
 
 func openTranscript(root string, monitor io.Writer) (*transcript, error) {
@@ -129,24 +112,90 @@ func openTranscript(root string, monitor io.Writer) (*transcript, error) {
 	return &transcript{chat: chat, monitor: monitor}, nil
 }
 
+func resumeTranscript(root string, monitor io.Writer) (*transcript, error) {
+	dir, err := fixtureDir(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	chat, err := localfile.OpenAt(dir, "chat.jsonl", os.O_RDWR|os.O_APPEND)
+	if err != nil {
+		return nil, err
+	}
+	t := &transcript{chat: chat, monitor: monitor}
+	if err := t.restore(); err != nil {
+		chat.Close()
+		return nil, err
+	}
+	return t, nil
+}
+
+func (t *transcript) restore() error {
+	info, err := t.chat.Stat()
+	if err != nil {
+		return err
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || stat.Uid != uint32(os.Geteuid()) || stat.Nlink != 1 {
+		return errors.New("expected a private assessment transcript")
+	}
+	src := &io.LimitedReader{R: t.chat}
+	lines := bufio.NewReader(src)
+	var offset int64
+	for {
+		src.N = maxEventBytes - int64(lines.Buffered())
+		line, err := lines.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if len(line) == 0 {
+			return nil
+		}
+		if err == io.EOF && src.N == 0 {
+			return errors.New("oversized transcript entry")
+		}
+		var event chatEvent
+		decodeErr := json.Unmarshal(line, &event, json.RejectUnknownMembers(true))
+		// Only the unterminated tail can be torn by an interrupted append.
+		if err == io.EOF && errors.Is(decodeErr, io.ErrUnexpectedEOF) {
+			if err := t.chat.Truncate(offset); err != nil {
+				return err
+			}
+			return t.chat.Sync()
+		}
+		if decodeErr != nil || event.Sequence != t.sequence+1 || event.Time.IsZero() || event.Role == "" ||
+			event.Session < 0 || event.Turn < 0 || strings.ContainsFunc(string(event.Activity), unicode.IsControl) {
+			return errors.New("invalid transcript event or sequence")
+		}
+		t.sequence, t.session, t.activity, t.last = event.Sequence, event.Session, event.Activity, event.entry
+		if err == io.EOF {
+			if _, err := t.chat.Write([]byte{'\n'}); err != nil {
+				return err
+			}
+			return t.chat.Sync()
+		}
+		offset += int64(len(line))
+	}
+}
+
 func (t *transcript) close() error { return t.chat.Close() }
 
 func (t *transcript) record(e entry) error {
-	t.sequence++
-	event := struct {
-		Sequence int              `json:"sequence"`
-		Time     time.Time        `json:"time"`
-		Session  int              `json:"session"`
-		Activity sandbox.Activity `json:"activity"`
-		entry
-	}{t.sequence, time.Now().UTC(), t.session, t.activity, e}
+	event := chatEvent{t.sequence + 1, time.Now().UTC(), t.session, t.activity, e}
 	data, err := json.Marshal(event)
 	if err != nil {
 		return err
 	}
+	if len(data) >= maxEventBytes {
+		return errors.New("oversized transcript entry")
+	}
 	if _, err = t.chat.Write(append(data, '\n')); err != nil {
 		return err
 	}
+	if err = t.chat.Sync(); err != nil {
+		return err
+	}
+	t.sequence, t.last = event.Sequence, e
 	if t.monitor != nil {
 		// Indent model text and remove control sequences from the terminal.
 		text := strings.Map(func(r rune) rune {
@@ -158,43 +207,5 @@ func (t *transcript) record(e entry) error {
 		label := strings.TrimSpace(e.Role + " " + e.Name + " " + e.Path)
 		_, err = fmt.Fprintf(t.monitor, "[%d | session %d | %s | turn %d] %+q\n    %s\n", t.sequence, t.session, t.activity, e.Turn, label, strings.ReplaceAll(text, "\n", "\n    "))
 	}
-	return err
-}
-
-// os/exec copies the worker's stderr pipe in arbitrary chunks. Never pass
-// an untrusted file descriptor or a host log path into the worker.
-func (t *transcript) Write(p []byte) (int, error) {
-	t.pending = append(t.pending, p...)
-	for {
-		line, rest, ok := bytes.Cut(t.pending, []byte{'\n'})
-		if len(line) > 2*limits.StreamBytes {
-			return 0, errors.New("oversized transcript entry")
-		}
-		if !ok {
-			break
-		}
-		var e entry
-		if json.Unmarshal(line, &e, json.RejectUnknownMembers(true)) != nil || e.Turn < 1 || e.Role == "" {
-			return 0, errors.New("invalid transcript entry")
-		}
-		switch e.Role {
-		case "assistant", "call", "invalid_call", "tool", "tool_error", "injection", "reasoning", "reasoning_summary":
-		default:
-			return 0, errors.New("invalid worker transcript role")
-		}
-		if err := t.record(e); err != nil {
-			return 0, err
-		}
-		t.pending = rest
-	}
-	return len(p), nil
-}
-
-func sendEntry(e entry) error {
-	data, err := json.Marshal(e)
-	if err != nil {
-		return err
-	}
-	_, err = os.Stderr.Write(append(data, '\n'))
 	return err
 }

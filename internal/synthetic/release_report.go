@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 type reportSnapshot struct {
@@ -45,7 +47,7 @@ func readReport(dir *os.File) (reportSnapshot, error) {
 	var binding strings.Builder
 	body := make(map[string]string)
 	for _, part := range reportParts {
-		data, err := readFile(dir, part.name, 64<<10)
+		data, err := localfile.Read(dir, part.name, 64<<10)
 		if err != nil {
 			return reportSnapshot{}, err
 		}
