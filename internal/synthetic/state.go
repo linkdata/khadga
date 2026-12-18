@@ -56,8 +56,12 @@ func revision(omit bool) string {
 
 func (r record) valid(identity string) bool {
 	if r.Version != 1 || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
-		r.Revision != revision(r.Omit) || r.Deadline.IsZero() || r.Attempts < 1 || r.Attempts > 2 ||
+		r.Revision != revision(r.Omit) || r.Deadline.IsZero() || r.Attempts < 0 || r.Attempts > 2 ||
 		r.Calls == nil || len(r.Calls) > 1 || len(r.Reason) > 256 || strings.ContainsAny(r.Reason, "\r\n") {
+		return false
+	}
+	// The initial sandbox check can stop a run before its first attempt.
+	if r.Attempts == 0 && (r.Status != stopped || len(r.Calls) != 0) {
 		return false
 	}
 	if len(r.Calls) == 1 {
@@ -100,7 +104,6 @@ func (r record) valid(identity string) bool {
 type session struct {
 	root, base *os.File
 	record
-	write func(*os.File, string) (string, error)
 }
 
 func (s *session) close() {
@@ -117,7 +120,7 @@ func openSession(path string, opt Options) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{root: root, write: writeExport}
+	s := &session{root: root}
 	if err := s.prepare(opt); err != nil {
 		s.close()
 		return nil, err

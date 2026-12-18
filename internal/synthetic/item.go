@@ -1,16 +1,16 @@
 // Package synthetic exercises one trusted runbook item in a scratch project.
-// The worker runs in process and has no shell or general file tools.
+// Each attempt and independent inventory runs in its own Linux sandbox.
 package synthetic
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
-	"net"
-	"net/http"
+	"path/filepath"
+	"strings"
 	"time"
 
-	"github.com/linkdata/khadga/internal/agent"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -36,16 +36,27 @@ type Result struct {
 // Run accepts only a fresh private directory or an existing synthetic run.
 // Resume restores the original stub scenario from the private record.
 func Run(ctx context.Context, root string, opt Options) (Result, error) {
-	return execute(ctx, root, opt, nil)
-}
-
-func execute(ctx context.Context, root string, opt Options, model agent.Model) (Result, error) {
-	s, err := openSession(root, opt)
+	abs, err := filepath.Abs(root)
+	if err != nil {
+		return Result{}, err
+	}
+	s, err := openSession(abs, opt)
 	if err != nil {
 		return Result{}, err
 	}
 	defer s.close()
-	err = s.run(ctx, model)
+	w := &isolated{session: s, project: filepath.Join(abs, "project")}
+	return s.execute(ctx, w)
+}
+
+// Only tests supply an in-process implementation.
+type workers interface {
+	attempt(context.Context, string) error
+	inspect(context.Context) (string, error)
+}
+
+func (s *session) execute(ctx context.Context, w workers) (Result, error) {
+	err := s.run(ctx, w)
 	result := Result{Attempts: s.Attempts, Calls: s.Calls, Blocked: s.Status == blocked}
 	if err == nil || s.Status == paused || s.Status == stopped {
 		result.Progress = s.progress()
@@ -87,11 +98,16 @@ func (s *session) finish(status, reason string, cause error) error {
 
 // Reconcile even terminal records. A successful write is never, by itself,
 // evidence that the worker finished or the independent check passed.
-func (s *session) reconcile() (bool, error) {
-	actual, err := inventory(s.base)
-	switch {
-	case s.Status == stopped:
+func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
+	if s.Status == stopped {
 		return true, errors.Join(errors.New(s.Reason), s.render())
+	}
+	actual, err := w.inspect(ctx)
+	switch {
+	case ctx.Err() != nil:
+		return true, ctx.Err()
+	case errors.Is(err, errIsolation):
+		return true, s.finish(stopped, "sandbox failure", err)
 	case err != nil:
 		return true, s.finish(stopped, "invalid export inventory", err)
 	case s.Status == accepted && actual != s.Accepted:
@@ -115,8 +131,8 @@ func (s *session) reconcile() (bool, error) {
 	return false, nil
 }
 
-func (s *session) run(ctx context.Context, model agent.Model) error {
-	if done, err := s.reconcile(); done {
+func (s *session) run(ctx context.Context, w workers) error {
+	if done, err := s.reconcile(ctx, w); done {
 		return err
 	}
 	ctx, cancel := context.WithDeadline(ctx, s.Deadline)
@@ -125,28 +141,33 @@ func (s *session) run(ctx context.Context, model agent.Model) error {
 	if s.Attempts != 0 {
 		task += "\nPrevious attempt interrupted before writing. Complete the missing export."
 	}
-	// The CLI starts the loopback stub only if work remains. Tests inject
-	// an in-memory httptest server and can exercise the same recovery path.
-	if model == nil {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			return err
-		}
-		server := &http.Server{Handler: stub{omit: s.Omit}}
-		go server.Serve(listener)
-		defer server.Close()
-		model = responses.New("http://"+listener.Addr().String(), modelID, nil)
-	}
 	for {
 		s.Status, s.Reason = running, ""
 		s.Attempts++
 		if err := s.save(); err != nil {
 			return err
 		}
-		err := agent.Attempt(ctx, model, task, outputPath, func(call agent.Write) (string, error) {
-			return s.perform(ctx, call)
-		})
-		actual, check := inventory(s.base)
+		err := w.attempt(ctx, task)
+		if errors.Is(err, errIsolation) {
+			return s.finish(stopped, "sandbox failure", err)
+		}
+		var actual string
+		var check error
+		if ctx.Err() == nil {
+			actual, check = w.inspect(ctx)
+		}
+		if ctx.Err() != nil {
+			if len(s.Calls) != 0 {
+				return s.finish(paused, "unverified write", ctx.Err())
+			}
+			if !time.Now().Before(s.Deadline) {
+				return s.finish(blocked, "item deadline expired", nil)
+			}
+			return s.finish(paused, "interrupted", ctx.Err())
+		}
+		if errors.Is(check, errIsolation) {
+			return s.finish(stopped, "sandbox failure", check)
+		}
 		if check != nil {
 			return s.finish(stopped, "invalid export inventory", errors.Join(err, check))
 		}
@@ -164,9 +185,6 @@ func (s *session) run(ctx context.Context, model agent.Model) error {
 		}
 		if !time.Now().Before(s.Deadline) {
 			return s.finish(blocked, "item deadline expired", nil)
-		}
-		if ctx.Err() != nil {
-			return s.finish(paused, "interrupted", ctx.Err())
 		}
 		if errors.Is(err, responses.ErrUnavailable) {
 			return s.finish(paused, "model unavailable", err)
@@ -188,25 +206,28 @@ func (s *session) run(ctx context.Context, model agent.Model) error {
 	}
 }
 
-func (s *session) perform(ctx context.Context, call agent.Write) (string, error) {
-	if len(s.Calls) != 0 {
-		return "", errors.New("synthetic export already attempted")
+// A worker can report intent, never a path for the host to open or a
+// command to run. The acknowledgement follows the durable record.
+func (s *session) intent(id, hash string, turn int) error {
+	_, err := hex.DecodeString(hash)
+	if len(s.Calls) != 0 || err != nil || len(hash) != 64 || strings.TrimSpace(id) == "" || len(id) > 256 || turn < 1 || turn > 32 {
+		return errors.New("invalid or duplicate write intent")
 	}
-	s.Calls = append(s.Calls, Call{
-		Attempt: s.Attempts, Turn: call.Turn, ID: call.ID, Path: call.Path,
-		Digest: digest([]byte(call.Content)), Started: time.Now(), Outcome: "pending",
-	})
+	s.Calls = []Call{{
+		Attempt: s.Attempts, Turn: turn, ID: id, Path: outputPath,
+		Digest: hash, Started: time.Now(), Outcome: "pending",
+	}}
 	if err := s.save(); err != nil {
-		return "", fmt.Errorf("save write intent: %w", err)
+		return fmt.Errorf("save write intent: %w", err)
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
+	return nil
+}
+
+func (s *session) outcome(result string) error {
+	if len(s.Calls) != 1 || s.Calls[0].Outcome != "pending" {
+		return errors.New("unexpected write result")
 	}
 	c := &s.Calls[0]
-	outcome, err := s.write(s.base, call.Content)
-	c.ElapsedNS, c.Outcome = time.Since(c.Started).Nanoseconds(), outcome
-	if err != nil {
-		c.Outcome = "failed"
-	}
-	return outcome, errors.Join(err, s.save())
+	c.ElapsedNS, c.Outcome = time.Since(c.Started).Nanoseconds(), result
+	return s.save()
 }

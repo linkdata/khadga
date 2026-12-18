@@ -54,7 +54,7 @@ func TestInterruptedDirectWrite(t *testing.T) {
 		}
 		// Interrupt the real attempt after its intent is committed but
 		// before the file is closed or a tool result can be recorded.
-		s.write = func(base *os.File, content string) (string, error) {
+		interrupted := func(base *os.File, content string) (string, error) {
 			dir, err := openAt(base, "exports", syscall.O_DIRECTORY)
 			if err != nil {
 				t.Fatal(err)
@@ -69,7 +69,7 @@ func TestInterruptedDirectWrite(t *testing.T) {
 			os.Exit(crash)
 			panic("unreachable")
 		}
-		t.Fatal("expected process exit", s.run(t.Context(), retryModel(t)))
+		t.Fatal("expected process exit", s.run(t.Context(), localWorkers{s, retryModel(t), interrupted}))
 	}
 
 	root := scratch(t)

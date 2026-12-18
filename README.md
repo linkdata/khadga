@@ -5,19 +5,22 @@ of Linux systems. The supervisor assigns one runbook item at a time,
 checks the output and records what passed. The current build supports
 synthetic runs only.
 
-## Go agent · synthetic item and recovery
+## Run the synthetic item
 
-The Go agent runs one synthetic runbook item, `S.1`, on Linux. It uses no
-live settings, case data or credentials. The CLI starts its own loopback stub
-on an ephemeral port when needed. Tests use an in-memory `httptest.Server`.
+Khadga supports **Linux only** on amd64 and arm64. The CLI runs one synthetic
+runbook item, `S.1`, using a scratch project and a local stub model. It uses no
+live settings, case data or credentials.
 
-Use [Go 1.27.3](docs/go-sbom.md) on Linux. The cancellation test also uses
-`/bin/bash` and `/bin/sleep`. Run from the repository root.
+Use [Go 1.27.3](docs/go-sbom.md) to build and test offline. To run the CLI
+or the full integration suite, use an unprivileged account with working user
+namespaces and `/usr/bin/bwrap`. See [Linux sandbox requirements](#linux-sandbox).
+Run from the repository root.
 
 ```sh
 export GOENV=off GOTOOLCHAIN=local GOPROXY=off GOWORK=off CGO_ENABLED=0
 go test ./...
 go vet -buildvcs=false ./...
+KHADGA_SANDBOX_TEST=1 go test -count=1 -timeout=90s ./...
 out=$(mktemp -d)
 go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 "$out/khadga" synthetic
@@ -26,8 +29,9 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 
 The stub fragments a Responses `write` call. After `response.completed` the
 worker validates the entire turn, creates `04_case/exports/synthetic.txt`
-once and returns the result with the original call ID. The supervisor reopens
-the file, checks its type and exact contents, then writes `04_case/progress.md`.
+once and returns the result with the original call ID. A separate read-only
+worker inspects the export. The supervisor checks the file and digest against
+the expected result before marking the item complete in `04_case/progress.md`.
 With `-omit`, the stub claims success without writing. A fresh attempt gets
 the missing path. A second omission blocks the item.
 
@@ -55,7 +59,40 @@ An uncertain write leaves the run `PAUSED` for inspection, even if the file
 looks complete. A changed or missing accepted export invalidates acceptance
 and leaves the run `STOPPED`. Neither condition triggers another write.
 
-The synthetic worker still runs in the supervisor process. The model can
-only request the fixture's single export. A separate Linux test cancels
-a fixed shell job and reaps its process group. Shell access from the model,
-sandbox integration, live cases and report release remain out of scope.
+## Linux sandbox
+
+The supervisor launches the same binary under bubblewrap for every attempt
+and independent check. The launcher expects a merged `/usr` layout and
+bubblewrap with descriptor-based bind mounts and `--disable-userns`
+(tested with 0.11.1). The worker checks its privileges, network namespace,
+descriptors and mount permissions before starting work. A failed isolation
+check stops the run. There is no unsandboxed fallback.
+
+Each worker gets a private home, temporary directories and loopback network.
+Only attempts receive a relay socket. It forwards only `POST /v1/responses`
+to that attempt's loopback stub. Separate pipes carry the task and bounded
+worker events. The supervisor owns the lock, write journal and acceptance
+decision. A worker cannot mark an item complete.
+
+The project is mounted read-only with these exceptions. Changes go straight
+to the scratch project and can survive a failed attempt.
+
+| Activity | Writable project paths |
+|---|---|
+| Synthetic | `04_case/exports/` |
+| Analysis | `04_case/log.md`, `04_case/findings.md`, `04_case/exports/` |
+| Draft or fix | `05_report/` except `cited-files.sha256` |
+| Independent review | `04_case/review.md` |
+| Validation or finalization | None |
+
+Individual file mounts must already exist. The launcher rejects symlinks,
+hard-linked files, sockets and other special files anywhere in the scratch
+project. The supervisor keeps `run.json` outside the mount.
+
+The CLI exposes only the synthetic `write` call for one new export. The
+other activities are test fixtures. The full suite uses temporary projects,
+local sockets and fixed Bash commands to check both file tools and shell
+writes. It also tests forged events, manifest protection, symlink swaps,
+network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
+the namespace and socket tests are skipped. Live cases, model-directed shell
+commands and report release are still outside the scope of this build.

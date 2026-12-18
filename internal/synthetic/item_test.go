@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -242,4 +243,57 @@ func TestExportLinks(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Unit tests inject a model over an in-memory transport. This adapter is
+// absent from the CLI, including when namespace creation fails.
+type localWorkers struct {
+	*session
+	model agent.Model
+	write func(*os.File, string) (string, error)
+}
+
+func execute(ctx context.Context, root string, opt Options, model agent.Model) (Result, error) {
+	s, err := openSession(root, opt)
+	if err != nil {
+		return Result{}, err
+	}
+	defer s.close()
+	return s.execute(ctx, localWorkers{s, model, writeExport})
+}
+
+func (w localWorkers) inspect(context.Context) (string, error) {
+	return inventory(w.base)
+}
+
+func (w localWorkers) attempt(ctx context.Context, task string) error {
+	return agent.Attempt(ctx, w.model, task, outputPath, func(call agent.Write) (string, error) {
+		if err := w.intent(call.ID, digest([]byte(call.Content)), call.Turn); err != nil {
+			return "", err
+		}
+		outcome, err := w.write(w.base, call.Content)
+		if err != nil {
+			outcome = "failed"
+		}
+		return outcome, errors.Join(err, w.outcome(outcome))
+	})
+}
+
+func writeExport(base *os.File, content string) (string, error) {
+	dir, err := openAt(base, "exports", syscall.O_DIRECTORY)
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	err = createFile(dir, outputName, []byte(content))
+	if errors.Is(err, os.ErrExist) {
+		return "file already exists", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if err := dir.Sync(); err != nil {
+		return "", err
+	}
+	return "written", nil
 }

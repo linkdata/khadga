@@ -16,6 +16,13 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) == 1 && args[0] == "worker" {
+		if err := synthetic.Worker(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, "khadga worker:", err)
+			return 1
+		}
+		return 0
+	}
 	flags := flag.NewFlagSet("synthetic", flag.ContinueOnError)
 	omit := flags.Bool("omit", false, "omit the export on both attempts")
 	keep := flags.Bool("keep", false, "keep a new synthetic scratch directory")

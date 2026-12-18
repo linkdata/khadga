@@ -8,6 +8,11 @@
 No external Go modules, C libraries, model weights or forensic tools are
 part of the synthetic agent. Both Linux targets use the same Go release.
 
+The Linux host supplies [bubblewrap](https://github.com/containers/bubblewrap)
+at `/usr/bin/bwrap` for sandboxed execution (tested with 0.11.1). The tests
+also use the host's `/bin/bash` and `/bin/sleep`. These programs are separate
+from the static Go binary and are never downloaded by the build.
+
 ## Toolchain verification
 
 Compare the build host's distribution archive with the [published

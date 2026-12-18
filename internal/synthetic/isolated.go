@@ -1,0 +1,185 @@
+package synthetic
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/linkdata/khadga/internal/responses"
+	"github.com/linkdata/khadga/internal/sandbox"
+)
+
+var errIsolation = errors.New("sandbox isolation or worker protocol failure")
+
+type isolated struct {
+	*session
+	project string
+}
+
+// Each attempt gets its own loopback stub and two-hop relay. Neither is
+// started for validation or a restart with no model work remaining.
+func (w *isolated) attempt(ctx context.Context, prompt string) error {
+	return w.withStub(ctx, prompt, stub{omit: w.Omit})
+}
+
+func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Handler) error {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		return errors.Join(responses.ErrUnavailable, err)
+	}
+	server := &http.Server{Handler: handler}
+	go server.Serve(listener)
+	defer server.Close()
+	relay, err := sandbox.StartRelay(ctx, "http://"+listener.Addr().String())
+	if err != nil {
+		return errors.Join(errIsolation, err)
+	}
+	defer relay.Close()
+	result, err := w.launch(ctx, task{Activity: sandbox.Synthetic, Prompt: prompt}, relay.Socket)
+	if err != nil {
+		return err
+	}
+	switch result.Type {
+	case "answer":
+		return nil
+	case "invalid":
+		return errors.New("invalid model response")
+	case "unavailable":
+		return responses.ErrUnavailable
+	case "prefill":
+		return responses.ErrFirstOutput
+	case "idle":
+		return responses.ErrInactivity
+	default:
+		return errIsolation
+	}
+}
+
+// A fresh read-only worker has no relay. Check its observation against the
+// supervisor's pinned case directory, including on restart.
+func (w *isolated) inspect(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	result, err := w.launch(ctx, task{Activity: sandbox.Validate}, "")
+	if err != nil {
+		return "", err
+	}
+	hash, err := inventory(w.base)
+	if err != nil {
+		return "", err
+	}
+	if result != (event{Type: "inventory", Digest: hash}) {
+		return "", errors.New("independent export inventory mismatch")
+	}
+	return hash, nil
+}
+
+func (w *isolated) launch(ctx context.Context, t task, socket string) (event, error) {
+	binary, err := os.Executable()
+	if err != nil {
+		return event{}, errors.Join(errIsolation, err)
+	}
+	input, control, err := os.Pipe()
+	if err != nil {
+		return event{}, errors.Join(errIsolation, err)
+	}
+	defer input.Close()
+	defer control.Close()
+	if err := send(control, t); err != nil {
+		return event{}, errors.Join(errIsolation, err)
+	}
+	workerCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	reader, output := io.Pipe()
+	var diagnostic diagnosticBuffer
+	exited := make(chan error, 1)
+	go func() {
+		err := sandbox.Run(workerCtx, sandbox.Config{
+			Project: w.project, Activity: t.Activity, Socket: socket,
+			Binary: binary, Args: []string{"worker"},
+			Stdin: input, Stdout: output, Stderr: &diagnostic,
+		})
+		output.Close()
+		exited <- err
+	}()
+	final, protocolErr := w.events(t.Activity, reader, control)
+	reader.Close()
+	if protocolErr != nil {
+		cancel()
+	}
+	// Never inspect the live paths until the entire sandbox has exited.
+	exitErr := <-exited
+	if ctx.Err() != nil {
+		return event{}, ctx.Err()
+	}
+	if err := errors.Join(protocolErr, exitErr); err != nil {
+		if diagnostic.buf.Len() != 0 {
+			return event{}, fmt.Errorf("%w: %w (%q)", errIsolation, err, diagnostic.buf.String())
+		}
+		return event{}, fmt.Errorf("%w: %w", errIsolation, err)
+	}
+	return final, nil
+}
+
+// Never pass a host terminal or log descriptor into a worker.
+type diagnosticBuffer struct{ buf bytes.Buffer }
+
+func (d *diagnosticBuffer) Write(p []byte) (int, error) {
+	d.buf.Write(p[:min(len(p), 4096-d.buf.Len())])
+	return len(p), nil
+}
+
+// The only accepted attempt sequence is [intent, result], then a terminal
+// response status and EOF. There is deliberately no "completed item" event.
+func (s *session) events(a sandbox.Activity, r io.Reader, control io.Writer) (event, error) {
+	in := bufio.NewReaderSize(r, 4096)
+	var e event
+	if err := receive(in, &e); err != nil {
+		return event{}, err
+	}
+	if a == sandbox.Synthetic && e.Type == "intent" {
+		if err := s.intent(e.ID, e.Digest, e.Turn); err != nil {
+			return event{}, err
+		}
+		if err := send(control, event{Type: "recorded", ID: e.ID}); err != nil {
+			return event{}, err
+		}
+		var result event
+		if err := receive(in, &result); err != nil {
+			return event{}, err
+		}
+		if result != (event{Type: "written", ID: e.ID}) && result != (event{Type: "failed", ID: e.ID}) {
+			return event{}, errors.New("invalid write result")
+		}
+		if err := s.outcome(result.Type); err != nil {
+			return event{}, err
+		}
+		e = event{}
+		if err := receive(in, &e); err != nil {
+			return event{}, err
+		}
+	}
+	if a == sandbox.Synthetic {
+		switch e.Type {
+		case "answer", "invalid", "unavailable", "idle", "prefill":
+		default:
+			return event{}, errors.New("unexpected terminal event")
+		}
+		if e != (event{Type: e.Type}) {
+			return event{}, errors.New("unexpected terminal fields")
+		}
+	} else if a != sandbox.Validate || e != (event{Type: "inventory", Digest: e.Digest}) {
+		return event{}, errors.New("unexpected checker event")
+	}
+	if _, err := in.ReadByte(); err != io.EOF {
+		return event{}, errors.New("unexpected extra worker output")
+	}
+	return e, nil
+}

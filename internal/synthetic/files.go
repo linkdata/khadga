@@ -85,25 +85,6 @@ func replaceFile(dir *os.File, name string, content []byte) error {
 	return dir.Sync()
 }
 
-func writeExport(base *os.File, content string) (string, error) {
-	dir, err := openAt(base, "exports", syscall.O_DIRECTORY)
-	if err != nil {
-		return "", err
-	}
-	defer dir.Close()
-	err = createFile(dir, outputName, []byte(content))
-	if errors.Is(err, os.ErrExist) {
-		return "file already exists", nil
-	}
-	if err != nil {
-		return "", err
-	}
-	if err := dir.Sync(); err != nil {
-		return "", err
-	}
-	return "written", nil
-}
-
 func digest(data []byte) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
