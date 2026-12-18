@@ -20,10 +20,12 @@ var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel l
 
 // Sources contains only the observations offered to the model.
 type Inventory struct {
+	Images        []imageInput       `json:"images,omitempty"`
+	Origins       []string           `json:"origins,omitempty"`
 	InventoryOnly string             `json:"inventory_only,omitempty"`
 	Files         []evidenceFile     `json:"files,omitempty"`
 	Sources       string             `json:"sources"`
-	Exports       [maxExports]export `json:"exports,omitzero"`
+	Exports       [maxSources]export `json:"exports,omitzero"`
 	DiskSHA256    string             `json:"disk_sha256"`
 	MemorySHA256  string             `json:"memory_sha256"`
 	SerialSHA256  string             `json:"serial_sha256"`

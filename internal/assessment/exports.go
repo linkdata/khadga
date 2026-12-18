@@ -17,7 +17,7 @@ import (
 const (
 	maxExports          = 8
 	maxExportBytes      = limits.PreviewBytes / 2
-	maxObservationBytes = maxExportBytes + 8*limits.PreviewLines // "S8:200 " and a possible final LF.
+	maxObservationBytes = maxExportBytes + 9*limits.PreviewLines // "S12:200 " and a possible final LF.
 )
 
 type export struct {
@@ -157,7 +157,7 @@ func (inv Inventory) observations() (string, error) {
 	}
 	// Even a one-line project has a continuation after the source header.
 	observations := text.String()
-	if len(inv.Files) == 1 && strings.Count(observations, "\n") == 1 {
+	if (len(inv.Files) == 1 || len(inv.Images) > 0) && strings.Count(observations, "\n") == 1 {
 		observations = "Source S1 contains one record.\n" + observations
 	}
 	if _, err := pages(observations); err != nil {

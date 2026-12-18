@@ -15,6 +15,7 @@ project at a time. No run ID or resume flag is needed.
 | `evidence/` | Original files. A read-only worker inventories the tree in filename order, including nested files. |
 | Top-level `*.md` and `*.txt` | Optional examiner instructions, questions and context. |
 | `case/inventory.json` | Source IDs, names relative to `evidence/`, byte counts and SHA-256 digests. |
+| `case/progress.md` and `case/exports/` | Per-image checks and verified files for the generated image exercise. |
 | `case/findings.md` and `case/review.md` | Findings and fresh review for text coverage. |
 | `report/` | Reserved for later report work. |
 | `.khadga/` | Private checkpoint, ordered chat and metrics. Keep this directory intact. |
@@ -26,11 +27,45 @@ and must fit in 8 MiB of JSON. Preserve evidence provenance separately.
 **Text coverage** runs when the entire evidence set fits the
 [export limits](#check-export-coverage). Project mode also accepts a single
 record. The model sees source IDs and all records. Look up an ID in the
-inventory and count lines from one in that file. For binary, empty,
-oversized or otherwise unsuitable inputs, Khadga inventories the entire
-set, explains why it stopped and makes no model requests. It does not
-extract records from images. To examine selected text exports separately,
-use the scratch command below.
+inventory and count lines from one in that file. For ordinary disk images,
+mixed binary and text evidence, empty files and oversized inputs, Khadga
+inventories the entire set, explains why it stopped and makes no model
+requests. To examine selected text exports separately, use the scratch
+command below.
+
+### Generated image runbook
+
+The [five-item checklist](../internal/assessment/checklist.md) exercises
+project startup and recovery on the test suite’s generated FAT12 images.
+Run `khadga` as usual in a project containing only one to four such
+images. A filename extension alone cannot select this exercise.
+
+Read `case/progress.md` alongside `case/inventory.json`. For example,
+`1.3@I2` checks the logs on image `I2`. An export named
+`S4-I2-BOOT.LOG` ties the finding for `S4` to that image. Count cited
+lines from one in that export.
+
+1. Khadga checks each image’s size and SHA-256, then verifies its layout.
+2. It accounts for both logs and checks for a configured destination
+   independently. A missing or unreadable log leaves the other usable.
+   A destination in a configuration file cannot establish a transfer.
+3. Item `2.1` checks citations across the available exports and requests
+   a separate review. The model receives the labelled records and the
+   source-to-image mapping. With no usable exports, this item is skipped
+   and no model requests are made. If the combined exports exceed 200
+   records, the item is blocked. Khadga keeps the exports and sends
+   nothing to the model.
+
+`ACCEPTED` means the check passed. `N/A` means a check does not apply,
+such as a destination check without a configuration file. `BLOCKED`
+identifies an applicable check that failed. `SKIPPED` names a missing
+prerequisite. For example, an invalid layout blocks the filesystem check
+and skips dependent work on that image. Other images still proceed.
+
+`RUNBOOK_PASSED` means all applicable checks passed. `RUNBOOK_WITH_GAPS`
+means at least one check was blocked or skipped. Inspect the reason and
+release class on each row. Neither outcome releases a report. A failed
+review or an integrity error leaves the run `INCOMPLETE`.
 
 ### Examiner guidance
 
@@ -43,14 +78,16 @@ The analysis prompt contains each file's name, SHA-256 and text in filename
 order. Guidance can reach the model and private chat. A file named
 `evidence/brief.md` is always evidence. The examiner can guide priorities,
 but only the cited records can support a finding. The brief cannot change
-permissions, settings, tools or required checks. The reviewer sees only
-the proposed findings and supporting records.
+permissions, settings, tools or required checks. The reviewer receives
+the proposed findings, their supporting records and any image mapping.
+It receives no examiner guidance.
 
 ### Automatic resume
 
 Recovery starts with the first saved checkpoint. Khadga checks the project
-identity, guidance, model settings, deadlines, evidence inventory and saved
-outputs. A completed project is verified without repeating model requests.
+identity, guidance, model settings, runbook, deadlines, evidence inventory
+and saved outputs. A completed project is verified without repeating
+model requests. A conflict leaves the last saved checkpoint intact.
 If state conflicts or a file changed, preserve the project and investigate
 the diagnostic. Do not remove the checkpoint to force a restart. To change
 scope or guidance, start a separate project. There is no migration of old
@@ -60,7 +97,7 @@ scratch runs.
 
 For a scratch check, use `khadga assess -export FILE` and repeat `-export` for each additional
 file. Prepare the exports with a trusted forensic tool and keep their
-provenance separately. Khadga cannot analyze a disk image directly.
+provenance separately. This command accepts text files only.
 
 Select 1–8 distinct regular files with at least one record each. Together
 they must fit in 8 KiB and contain 2–200 nonblank UTF-8 records separated

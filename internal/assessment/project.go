@@ -79,6 +79,18 @@ func inspectProject(project string) (Inventory, error) {
 		}
 		i := len(inv.Files)
 		entry := evidenceFile{ID: fmt.Sprintf("S%d", i+1), Name: name, Bytes: info.Size()}
+		// Only the generated fixture family opts in to image analysis.
+		// ReadAt leaves the stream at zero for the independent inventory hash.
+		if i < maxImages && entry.Bytes == diskBytes {
+			data := make([]byte, diskBytes)
+			if _, err := f.ReadAt(data, 0); err != nil {
+				return err
+			}
+			if string(data[3:11]) == "KHADGA  " {
+				files, valid := inspectFixture(data)
+				inv.Images = append(inv.Images, imageInput{Digest: hash(string(data)), Valid: valid, Files: files})
+			}
+		}
 		if i < maxExports && entry.Bytes > 0 && entry.Bytes <= remaining {
 			data, err := io.ReadAll(io.LimitReader(f, entry.Bytes+1))
 			if err != nil || int64(len(data)) != entry.Bytes {
@@ -122,6 +134,21 @@ func inspectProject(project string) (Inventory, error) {
 	if _, err := inv.inventoryJSON(); err != nil {
 		return Inventory{}, err
 	}
+	if len(inv.Images) > 0 && len(inv.Images) != len(inv.Files) {
+		inv.InventoryOnly = fmt.Sprintf("image checks require a complete set of 1 to %d generated images", maxImages)
+	}
+	if len(inv.Images) == len(inv.Files) {
+		for i := range inv.Files {
+			inv.Files[i].ID = fmt.Sprintf("I%d", i+1)
+		}
+		plan, err := inv.imagePlan()
+		if err != nil {
+			return Inventory{}, err
+		}
+		inv.Exports, inv.Origins, inv.Sources = plan.exports, plan.origins, plan.sources
+		inv.InventoryOnly = ""
+		return inv, nil
+	}
 	if inv.InventoryOnly == "" {
 		text, err := inv.observations()
 		if err == nil {
@@ -131,7 +158,8 @@ func inspectProject(project string) (Inventory, error) {
 		inv.InventoryOnly = err.Error()
 	}
 	// No binary data or partial text goes to the model or the checkpoint.
-	inv.Exports = [maxExports]export{}
+	inv.Images, inv.Origins = nil, nil
+	inv.Exports = [maxSources]export{}
 	return inv, nil
 }
 
@@ -204,7 +232,17 @@ func (s *run) initProject(ctx context.Context, turns int) error {
 		return fmt.Errorf("inventory evidence: %w", err)
 	}
 	s.Inventory = *result.Inventory
-	if s.Inventory.InventoryOnly == "" && turns < probeCalls+1 {
+	if len(s.Inventory.Images) > 0 {
+		plan, err := s.Inventory.imagePlan()
+		if err != nil || !plan.matches(s.Inventory) {
+			return errors.Join(err, errors.New("invalid image exports"))
+		}
+		s.Items = plan.items
+		if plan.sources == "" {
+			s.Outcome = runbookGaps
+		}
+	}
+	if s.Inventory.Sources != "" && turns < probeCalls+1 {
 		return errors.New("project text coverage requires at least four model turns")
 	}
 	data, err := s.Inventory.inventoryJSON()
@@ -226,6 +264,11 @@ func (s *run) initProject(ctx context.Context, turns int) error {
 	defer dir.Close()
 	if err := localfile.Create(dir, "inventory.json", data); err != nil {
 		return err
+	}
+	if len(s.Items) > 0 {
+		if err := s.createExports(dir); err != nil {
+			return err
+		}
 	}
 	if s.Inventory.Sources != "" {
 		for _, name := range []string{findingPath, reviewPath} {

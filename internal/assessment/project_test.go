@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,7 +49,7 @@ func TestProjectInventory(t *testing.T) {
 	for _, raw := range []string{"", string([]byte{0, 255, 1, 2}), strings.Repeat("x", maxExportBytes+1), strings.Repeat("a\n", 201)} {
 		dir := projectWith(t, map[string]string{"evidence/one": "a\nb\n", "evidence/two": raw})
 		inv, err := inspectProject(dir)
-		if err != nil || inv.Sources != "" || inv.Exports != [maxExports]export{} || len(inv.Files) != 2 || inv.Files[1].SHA256 != hash(raw) {
+		if err != nil || inv.Sources != "" || inv.Exports != [maxSources]export{} || len(inv.Files) != 2 || inv.Files[1].SHA256 != hash(raw) {
 			t.Fatalf("partial coverage for %d bytes: %v", len(raw), err)
 		}
 	}
@@ -243,5 +244,71 @@ func TestSandboxProjectInventoryOnly(t *testing.T) {
 	}
 	if m, err := RunProject(t.Context(), dir, cfg, Options{}); err == nil || m.Outcome != "INCOMPLETE" {
 		t.Fatalf("changed binary: %v, %s", err, m.Outcome)
+	}
+}
+
+func TestGeneratedImageSelection(t *testing.T) {
+	files := make(map[string]string)
+	for i := range maxImages {
+		name := string(rune('a' + i))
+		files["evidence/"+name] = string(fixtureImage("host="+name, "event=open", "destination="+name+".invalid"))
+	}
+	inv, err := inspectProject(projectWith(t, files))
+	if err != nil || len(inv.Origins) != maxSources || !strings.Contains(inv.Sources, "S12:1 destination=d.invalid") {
+		t.Fatalf("full image set: %v %q", err, inv.Sources)
+	}
+	_, finding := stubWrite(probePrompt+inv.imageInstructions()+inv.sourceList(), inv.Sources)
+	if _, err := inv.checkFinding(finding); err != nil {
+		t.Fatal(err)
+	}
+	files["evidence/extra"] = string(diskImage())
+	for _, mixed := range []map[string]string{
+		files,
+		{"evidence/a": string(diskImage()), "evidence/b": "another file"},
+		{"evidence/a": string(diskImage()), "evidence/b": strings.Repeat("x", diskBytes)},
+	} {
+		inv, err := inspectProject(projectWith(t, mixed))
+		if err != nil || inv.InventoryOnly == "" || len(inv.Images) != 0 || inv.Sources != "" || inv.Exports != [maxSources]export{} {
+			t.Fatalf("partial selection: %q, %v", inv.Sources, err)
+		}
+	}
+}
+
+func TestImageCheckpoints(t *testing.T) {
+	inv, err := inspectProject(projectWith(t, map[string]string{
+		"evidence/one.img": string(fixtureImage("service=ready\n", "event=\x00bad", "destination=\n")),
+		"evidence/two.img": string(fixtureImage("", "", "destination=\x00bad")),
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := inv.imagePlan()
+	if err != nil || len(p.origins) != 1 || p.origins[0] != "I1-BOOT.LOG" || p.items[1].Status != "ACCEPTED" ||
+		p.items[2].Reason != "invalid text in AUDIT.LOG" || p.items[3].Status != "BLOCKED" || p.items[7].Reason != "invalid text in REMOTE.CFG" {
+		t.Fatalf("bad record classification: %v %+v", err, p.items)
+	}
+	r := record{Inventory: inv, Metrics: Metrics{Items: p.items, Probe: true, Outcome: "INCOMPLETE"}}
+	if !r.validRunbook() {
+		t.Fatal("valid pending plan rejected")
+	}
+	for _, mutate := range []func(*record){
+		func(r *record) { r.Items[2].Class = "non-mandatory" },
+		func(r *record) { r.Items[2].Status = "N/A" },
+		func(r *record) { r.Items[3].Reason = "" },
+		func(r *record) { r.Items[7].ID = "1.4@I1" },
+		func(r *record) { r.Items[8].Status = "ACCEPTED" },
+		func(r *record) { r.Inventory.Exports[0].Text = "changed" },
+		func(r *record) { r.Inventory.Sources = "changed" },
+		func(r *record) { r.Inventory.Origins[0] = "I2-BOOT.LOG" },
+		func(r *record) { r.Inventory.Images[0].Digest = hash("changed") },
+	} {
+		saved := r
+		saved.Items = slices.Clone(r.Items)
+		saved.Inventory.Images = slices.Clone(inv.Images)
+		saved.Inventory.Origins = slices.Clone(inv.Origins)
+		mutate(&saved)
+		if saved.validRunbook() {
+			t.Fatal("accepted altered runbook")
+		}
 	}
 }

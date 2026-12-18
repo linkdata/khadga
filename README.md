@@ -38,11 +38,15 @@ read `.khadga/chat.jsonl` later.
 - **PROBE_PASSED** means each source has a verified literal observation.
   Compare `case/findings.md` and `case/review.md` with the original lines.
   The stub scripts a passing review. No final report is issued.
+- **RUNBOOK_PASSED** and **RUNBOOK_WITH_GAPS** apply only to
+  [generated practice images](docs/go-assessment.md#generated-image-runbook).
+  Check `case/progress.md` for results by image.
 - **INCOMPLETE** means a check failed or work was interrupted. Read the
   diagnostic before restarting.
 
 [Text coverage](docs/go-assessment.md#project-folders) currently accepts
-up to eight small files totalling 8 KiB. Before selecting a
+up to eight small files totalling 8 KiB. Ordinary disk images receive an
+inventory only. Before selecting a
 [private model](docs/go-assessment.md#use-a-private-model), make sure the
 guidance and all evidence records may be shared with it.
 

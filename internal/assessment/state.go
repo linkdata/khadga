@@ -69,7 +69,11 @@ func (s *run) lock(resume bool) error {
 			return err
 		}
 		project := info.Sys().(*syscall.Stat_t)
-		s.Revision = hash(fmt.Sprintf("%s:project:%d:%d:%s", s.Revision, project.Dev, project.Ino, guidancePrompt(s.Guidance)))
+		_, book, err := trustedChecklist()
+		if err != nil {
+			return err
+		}
+		s.Revision = hash(fmt.Sprintf("%s:project:%d:%d:%s:%s", s.Revision, project.Dev, project.Ino, book, guidancePrompt(s.Guidance)))
 		if resume {
 			if err := checkStateFiles(s.root); err != nil {
 				return err
@@ -120,9 +124,15 @@ func (r record) valid() bool {
 	n := len(r.Sessions)
 	order := []sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
 	m := r.Metrics
-	if m.Outcome == inventoried {
-		return m.Probe && len(r.Inventory.Files) > 0 && r.Inventory.InventoryOnly != "" && r.Inventory.Sources == "" &&
-			r.Inventory.Exports == [maxExports]export{} && !r.Stopped && r.Date == "" && !r.CaseDeadline.IsZero() &&
+	if !r.validRunbook() {
+		return false
+	}
+	if m.Outcome == inventoried && (r.Inventory.InventoryOnly == "" || r.Inventory.Exports != [maxSources]export{}) {
+		return false
+	}
+	if m.Outcome == inventoried || m.Outcome == runbookGaps && r.Inventory.Sources == "" {
+		return m.Probe && len(r.Inventory.Files) > 0 && r.Inventory.Sources == "" &&
+			!r.Stopped && r.Date == "" && !r.CaseDeadline.IsZero() &&
 			r.FinalDeadline.IsZero() && n == 0 && len(m.Phases) == 1 && m.Phases[0].Activity == sandbox.Validate &&
 			r.Reviews == 0 && r.ReviewedSHA256 == "" && len(r.Replay) == 0 && len(r.Events) == 0 && r.Sequence == 0
 	}
@@ -135,7 +145,7 @@ func (r record) valid() bool {
 		if err != nil || sources != r.Inventory.Sources || r.Date != "" || !r.FinalDeadline.IsZero() {
 			return false
 		}
-		if m.Outcome == probePassed {
+		if m.Outcome == probePassed || m.Outcome == runbookPassed || m.Outcome == runbookGaps {
 			if r.Stopped || n != len(order) || !r.Sessions[n-1].Done || strings.TrimSpace(r.Sessions[n-1].Content) != "PASS" ||
 				r.ReviewedSHA256 != hash(r.Sessions[n-2].Content) {
 				return false
@@ -293,6 +303,9 @@ func (s *run) save(events ...entry) (err error) {
 	if err := s.flush(); err != nil {
 		return err
 	}
+	if err := s.finishProgress(); err != nil {
+		return err
+	}
 	data, err = json.Marshal(s.Metrics)
 	if err != nil {
 		return err
@@ -338,11 +351,25 @@ func (s *run) reconcile() error {
 		}
 		expected = map[string]string{inventoryPath: string(data)}
 		paths = []string{inventoryPath}
-		if s.Outcome != inventoried {
+		if s.Inventory.Sources != "" {
 			expected[findingPath], expected[reviewPath] = "", ""
 			paths = append(paths, findingPath, reviewPath)
 		}
 		counts = map[string]int{"case": len(paths), "report": 0}
+		if len(s.Items) > 0 {
+			if err := s.finishProgress(); err != nil {
+				return err
+			}
+			expected[progressPath] = s.progress()
+			paths = append(paths, progressPath)
+			counts["case"] += 2
+			counts["case/exports"] = len(s.Inventory.Origins)
+			for i := range s.Inventory.Origins {
+				path := filepath.Join("case/exports", s.Inventory.imageExportName(i))
+				expected[path] = s.Inventory.Exports[i].Text
+				paths = append(paths, path)
+			}
+		}
 	} else if s.Probe {
 		expected = map[string]string{findingPath: "", reviewPath: ""}
 		counts = map[string]int{".": 2, "evidence": 0, "case": 2}

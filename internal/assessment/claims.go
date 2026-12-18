@@ -56,7 +56,7 @@ func supports(line, value string) bool {
 // the export can justify an assertion about these locations.
 func (inv Inventory) checkFinding(finding string) (string, error) {
 	var cited strings.Builder
-	var seen [maxExports]bool
+	var seen [maxSources]bool
 	for row := range strings.SplitSeq(strings.TrimSuffix(finding, "\n"), "\n") {
 		cols := strings.SplitN(row, " ", 5)
 		if len(cols) != 5 || cols[4] == "" {

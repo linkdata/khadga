@@ -90,7 +90,8 @@ func readPage(text string, turn, offset int) (string, error) {
 // A fresh correction shares the original deadline. Only validated rows and
 // their supporting records reach the independent reviewer.
 func (s *run) coverExports(ctx context.Context, item time.Duration) error {
-	prompt := probePrompt + guidancePrompt(s.Guidance) + "Inventory:\n" + s.Inventory.sourceList()
+	skills := s.Inventory.imageInstructions()
+	prompt := probePrompt + skills + guidancePrompt(s.Guidance) + "Inventory:\n" + s.Inventory.sourceList()
 	finding, err := s.submit(ctx, item, sandbox.Probe, "coverage", prompt)
 	if err != nil {
 		return err
@@ -108,6 +109,6 @@ func (s *run) coverExports(ctx context.Context, item time.Duration) error {
 	if err != nil {
 		return s.stop(err)
 	}
-	_, err = s.submit(ctx, item, sandbox.Review, "review", probeReview+"Coverage:\n"+finding+"\nCited records:\n"+cited)
+	_, err = s.submit(ctx, item, sandbox.Review, "review", probeReview+skills+"Coverage:\n"+finding+"\nCited records:\n"+cited)
 	return err
 }

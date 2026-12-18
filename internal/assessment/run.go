@@ -23,6 +23,7 @@ import (
 const contextBudget = limits.ContextCapacity
 
 type Metrics struct {
+	Items          []itemResult   `json:"items,omitempty"`
 	Probe          bool           `json:"probe,omitzero"`
 	Calibration    *Calibration   `json:"suggested_limits,omitempty"`
 	Limits         map[string]int `json:"limits"`
@@ -114,7 +115,7 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
 	}
-	if s.Date == "" && s.Outcome != probePassed && s.Outcome != inventoried {
+	if s.Date == "" && s.Outcome == "INCOMPLETE" {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, s.CaseDeadline)
 		defer cancel()
@@ -129,9 +130,9 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 			return s.Metrics, err
 		}
 		if s.Stopped {
-			return s.Metrics, errors.Join(errors.New("assessment stopped"), s.withdraw())
+			return s.Metrics, errors.Join(errors.New("assessment stopped"), s.finishProgress(), s.withdraw())
 		}
-		if s.Date == "" && s.Outcome != probePassed && s.Outcome != inventoried {
+		if s.Date == "" && s.Outcome == "INCOMPLETE" {
 			deadline := s.CaseDeadline
 			if !s.FinalDeadline.IsZero() {
 				deadline = s.FinalDeadline
@@ -210,7 +211,7 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 	if s.Outcome == inventoried && opt.Monitor != nil {
 		fmt.Fprintf(opt.Monitor, "Evidence inventoried only (%s). No model requests made. See %s.\n", s.Inventory.InventoryOnly, inventoryPath)
 	}
-	if s.Outcome == probePassed || s.Outcome == inventoried {
+	if s.Probe && s.Outcome != "INCOMPLETE" {
 		return s.Metrics, nil
 	}
 	if s.Probe || len(s.Sessions) < 6 || !s.Sessions[5].Done {
@@ -364,6 +365,10 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 		}
 		s.ReviewedSHA256 = hash(s.Sessions[n-2].Content)
 		s.Outcome = probePassed
+		if len(s.Items) > 0 {
+			s.updateCoverage()
+			s.Outcome = runbookOutcome(s.Items)
+		}
 	}
 	c.Done = true
 	s.Replay = nil
@@ -526,6 +531,9 @@ func (s *run) withdraw() error {
 
 func (s *run) stop(cause error, events ...entry) error {
 	s.Stopped = true
+	if len(s.Items) > 0 {
+		s.updateCoverage()
+	}
 	if s.Probe {
 		s.ReviewedSHA256 = ""
 	}

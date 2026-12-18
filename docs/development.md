@@ -139,7 +139,8 @@ Project mode never mounts the project root. The validation worker sees
 only read-only `evidence/`. The analysis worker also gets a writable
 `case/findings.md`. The reviewer gets only `case/review.md`, with the
 cited records in its prompt. The supervisor reads guidance, locks the
-project, owns `case/inventory.json` and keeps `.khadga/` out of every mount.
+project, owns the inventory, image exports and progress file, and keeps
+`.khadga/` out of every mount.
 
 Scratch exercises mount the scratch tree read-only with these exceptions.
 Writes go directly to the assigned paths and can survive a failed attempt.
@@ -172,6 +173,30 @@ file tools and shell writes. It also tests forged events, manifest protection, s
 network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
 the namespace and socket tests are skipped. Live cases, model-directed shell
 commands and live report release are still outside the scope of this build.
+
+## Generated image tests
+
+Run the [project runbook tests](../internal/assessment/runbook_integration_test.go)
+with a loopback stub and temporary images on Linux.
+
+```sh
+KHADGA_SANDBOX_TEST=1 go test -count=1 -run '^TestSandboxImageRunbook' ./internal/assessment
+```
+
+The binary embeds a [single checklist](../internal/assessment/checklist.md).
+The [Go definitions](../internal/assessment/checklist.go) assign prerequisites,
+applicability, checks, instructions, outputs and release classes. Changing
+the checklist, a definition or its instructions changes the project revision.
+Project guidance cannot replace them.
+
+The worker recognizes only the generated 160 KiB FAT12 layout and verifies
+both allocation tables, directory entries, file contents and unused space
+by rebuilding the image. Each of the three allowed files fits one 512-byte
+cluster. Up to twelve text exports use the existing two-read protocol and
+200-record limit. The supervisor checks the plan and records all deterministic
+results before the first model request. It rechecks original images, including
+blocked ones, on restart. The tests interrupt coverage, verify that receipts
+survive and reject changes to the checklist, exports, evidence and progress.
 
 ## Synthetic report release tests
 

@@ -1,0 +1,5 @@
+- [ ] 1.1 Verify the identity and digest of each image.
+- [ ] 1.2 Check the filesystem layout of each verified image.
+- [ ] 1.3 Account for the boot and audit logs in each supported filesystem.
+- [ ] 1.4 Identify the configured destination when a configuration exists.
+- [ ] 2.1 Cite observations from available exports and request independent review.
