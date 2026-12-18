@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	maxRecordSize = 16 << 10
+
 	running  = "RUNNING"
 	accepted = "ACCEPTED"
 	blocked  = "BLOCKED"
@@ -48,6 +50,8 @@ type record struct {
 	Status   string    `json:"status"`
 	Reason   string    `json:"reason"`
 	Accepted string    `json:"accepted_sha256"`
+
+	Release *releaseRecord `json:"release,omitempty"`
 }
 
 func revision(omit bool) string {
@@ -140,7 +144,7 @@ func (s *session) prepare(opt Options) error {
 		return fmt.Errorf("lock synthetic run: %w", err)
 	}
 	if opt.Resume {
-		data, err := readFile(s.root, "run.json", 16<<10)
+		data, err := readFile(s.root, "run.json", maxRecordSize)
 		if err != nil {
 			return err
 		}
@@ -189,6 +193,9 @@ func (s *session) save() error {
 	data, err := json.Marshal(s.record)
 	if err != nil {
 		return err
+	}
+	if len(data)+1 > maxRecordSize {
+		return errors.New("private run record exceeds recovery limit")
 	}
 	return replaceFile(s.root, "run.json", append(data, '\n'))
 }

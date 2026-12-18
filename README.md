@@ -95,4 +95,35 @@ local sockets and fixed Bash commands to check both file tools and shell
 writes. It also tests forged events, manifest protection, symlink swaps,
 network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
 the namespace and socket tests are skipped. Live cases, model-directed shell
-commands and report release are still outside the scope of this build.
+commands and live report release are still outside the scope of this build.
+
+## Synthetic report release tests
+
+The tests build a five-file report with one question, one finding and one
+cited export from `S.1`. The normal `synthetic` command runs the item alone.
+Only the test fixture starts a review and requests release.
+
+| Outcome | Required checks | `04_case/REPORT_DONE` |
+|---|---|---|
+| `COMPLETE` | All applicable checks pass | Present |
+| `COMPLETE_WITH_LIMITATIONS` | All mandatory checks pass and every blocked optional item is disclosed and independently reviewed | Present |
+| `INCOMPLETE` | A mandatory check is unresolved, a gap is unaccounted for or approval is missing or stale | Absent |
+
+The supervisor assigns each check its class. No memory image justifies a
+recorded N/A. A failed plugin can leave a gap, while accounting for its
+coverage remains mandatory. The fixture checks gap details in section 4.5
+against the private record and their impact in sections 1.3 and 1.4.
+
+Review covers the report, cited export and private check results. The
+supervisor regenerates `05_report/cited-files.sha256`, verifies it and
+records the decision in `run.json` before writing the marker. Its single
+line holds the UTC date, release outcome and forensic verdict separated
+by tabs. On restart, a valid decision can restore a missing marker. Changes
+to reviewed inputs revoke approval and require fresh review.
+
+The full suite above includes a Linux integration test with separate review
+and finalization workers. Run just that test with
+
+```sh
+KHADGA_SANDBOX_TEST=1 go test -count=1 -run '^TestSandboxRelease$' ./internal/synthetic
+```

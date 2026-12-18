@@ -89,6 +89,10 @@ func (s *session) finish(status, reason string, cause error) error {
 	s.Status, s.Reason = status, reason
 	if status != accepted {
 		s.Accepted = ""
+		if s.Release != nil {
+			s.Release.reset()
+		}
+		cause = errors.Join(cause, s.removeMarker())
 	}
 	if err := s.save(); err != nil {
 		return errors.Join(cause, err)
@@ -99,13 +103,18 @@ func (s *session) finish(status, reason string, cause error) error {
 // Reconcile even terminal records. A successful write is never, by itself,
 // evidence that the worker finished or the independent check passed.
 func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
+	if s.Status != accepted || s.Release == nil || s.Release.Outcome == incomplete {
+		if err := s.removeMarker(); err != nil {
+			return true, err
+		}
+	}
 	if s.Status == stopped {
 		return true, errors.Join(errors.New(s.Reason), s.render())
 	}
 	actual, err := w.inspect(ctx)
 	switch {
 	case ctx.Err() != nil:
-		return true, ctx.Err()
+		return true, errors.Join(ctx.Err(), s.removeMarker())
 	case errors.Is(err, errIsolation):
 		return true, s.finish(stopped, "sandbox failure", err)
 	case err != nil:
@@ -114,7 +123,7 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 		const reason = "accepted export missing or changed"
 		return true, s.finish(stopped, reason, errors.New(reason))
 	case s.Status == accepted:
-		return true, s.render()
+		return true, errors.Join(s.reconcileReport(), s.render())
 	case len(s.Calls) != 0:
 		const reason = "interrupted or unverified write"
 		return true, s.finish(paused, reason, errors.New(reason))
