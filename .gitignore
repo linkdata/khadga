@@ -29,19 +29,29 @@ go.work.sum
 # env file
 .env
 
-# Editor/IDE
-# .idea/
-# .vscode/
+# Local workspace files and private design notes
+/.idea/
+/.vscode/
+/.agents/
+/.codex/
+/.aws/
+/docs/go-agent-design.md
+/docs/pig-evaluation.md
 
 # Local settings and credentials
 .env.*
 !.env.example
 local.json
 local.conf
+*.key
+*.pem
+*.p12
+*.pfx
 
 # Scratch runs, supervisor records and case data
 khadga-synthetic-*/
 run.json
+*.log
 case-brief.md
 evidence/
 03_venv/
@@ -53,5 +63,7 @@ SOURCES.*
 # Build products and filesystem metadata
 /khadga
 /khadga-linux-*
+/bin/
+/dist/
 ._*
 .DS_Store
