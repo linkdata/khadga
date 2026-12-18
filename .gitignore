@@ -32,3 +32,26 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# Local settings and credentials
+.env.*
+!.env.example
+local.json
+local.conf
+
+# Scratch runs, supervisor records and case data
+khadga-synthetic-*/
+run.json
+case-brief.md
+evidence/
+03_venv/
+04_case/
+05_report/
+.sync/
+SOURCES.*
+
+# Build products and filesystem metadata
+/khadga
+/khadga-linux-*
+._*
+.DS_Store

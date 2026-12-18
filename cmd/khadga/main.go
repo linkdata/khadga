@@ -1,0 +1,56 @@
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/linkdata/khadga/internal/synthetic"
+)
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+func run(args []string) int {
+	flags := flag.NewFlagSet("synthetic", flag.ContinueOnError)
+	omit := flags.Bool("omit", false, "omit the export on both attempts")
+	keep := flags.Bool("keep", false, "keep a new synthetic scratch directory")
+	resume := flags.String("resume", "", "reconcile an existing synthetic run")
+	if len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
+		(*resume != "" && (*keep || *omit)) {
+		fmt.Fprintln(os.Stderr, "usage: khadga synthetic [-omit] [-keep] | khadga synthetic -resume DIR")
+		return 2
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	root := *resume
+	if root == "" {
+		var err error
+		root, err = os.MkdirTemp("", "khadga-synthetic-")
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "khadga:", err)
+			return 1
+		}
+		if *keep {
+			fmt.Println("scratch:", root)
+		} else {
+			defer os.RemoveAll(root)
+		}
+	}
+	result, err := synthetic.Run(ctx, root, synthetic.Options{Omit: *omit, Resume: *resume != ""})
+	if result.Progress != "" {
+		fmt.Printf("%s\nattempts=%d calls=%d\n", result.Progress, result.Attempts, len(result.Calls))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "khadga:", err)
+		return 1
+	}
+	if result.Blocked {
+		return 1
+	}
+	return 0
+}

@@ -1,0 +1,191 @@
+package synthetic
+
+import (
+	"encoding/hex"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const (
+	running  = "RUNNING"
+	accepted = "ACCEPTED"
+	blocked  = "BLOCKED"
+	paused   = "PAUSED"
+	stopped  = "STOPPED"
+)
+
+type Call struct {
+	Attempt   int       `json:"attempt"`
+	Turn      int       `json:"turn"`
+	ID        string    `json:"id"`
+	Path      string    `json:"path"`
+	Digest    string    `json:"intended_sha256"`
+	Started   time.Time `json:"started"`
+	ElapsedNS int64     `json:"elapsed_ns"`
+	Outcome   string    `json:"outcome"`
+}
+
+// One item, one allowed addition to an initially empty exports directory.
+// A call is durable before opening the export. Even a recorded "written"
+// result needs a clean final turn and an independent acceptance decision.
+type record struct {
+	Version  int       `json:"version"`
+	Case     string    `json:"case"`
+	Item     string    `json:"item"`
+	Output   string    `json:"output"`
+	Omit     bool      `json:"omit"`
+	Revision string    `json:"revision"`
+	Deadline time.Time `json:"deadline"`
+	Attempts int       `json:"attempts"`
+	Calls    []Call    `json:"calls"`
+	Status   string    `json:"status"`
+	Reason   string    `json:"reason"`
+	Accepted string    `json:"accepted_sha256"`
+}
+
+func revision(omit bool) string {
+	return digest([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%t", prompt, outputPath, expected, omit)))
+}
+
+func (r record) valid(identity string) bool {
+	if r.Version != 1 || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
+		r.Revision != revision(r.Omit) || r.Deadline.IsZero() || r.Attempts < 1 || r.Attempts > 2 ||
+		r.Calls == nil || len(r.Calls) > 1 || len(r.Reason) > 256 || strings.ContainsAny(r.Reason, "\r\n") {
+		return false
+	}
+	if len(r.Calls) == 1 {
+		c := r.Calls[0]
+		_, err := hex.DecodeString(c.Digest)
+		if c.Attempt != r.Attempts || c.Turn < 1 || c.Turn > 32 || strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 ||
+			c.Path != outputPath || len(c.Digest) != 64 || err != nil || c.Started.IsZero() || c.ElapsedNS < 0 {
+			return false
+		}
+		switch c.Outcome {
+		case "pending", "written", "file already exists", "failed":
+		default:
+			return false
+		}
+	}
+	if r.Status == accepted {
+		return len(r.Calls) == 1 && r.Calls[0].Outcome == "written" &&
+			r.Accepted == r.Calls[0].Digest && r.Accepted == digest([]byte(expected))
+	}
+	if r.Accepted != "" {
+		return false
+	}
+	switch r.Status {
+	case running:
+		return true
+	case blocked:
+		return len(r.Calls) == 0 && r.Reason != ""
+	case paused:
+		if len(r.Calls) == 0 {
+			return r.Reason == "interrupted" || r.Reason == "model unavailable"
+		}
+		return r.Reason != ""
+	case stopped:
+		return r.Reason != ""
+	default:
+		return false
+	}
+}
+
+type session struct {
+	root, base *os.File
+	record
+	write func(*os.File, string) (string, error)
+}
+
+func (s *session) close() {
+	if s.base != nil {
+		s.base.Close()
+	}
+	s.root.Close() // releases the lock, including on process exit
+}
+
+// The scratch directory is private. run.json is a sibling of project/.
+// Lock the directory itself since run.json is replaced on every commit.
+func openSession(path string, opt Options) (*session, error) {
+	root, err := os.OpenFile(filepath.Clean(path), syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return nil, err
+	}
+	s := &session{root: root, write: writeExport}
+	if err := s.prepare(opt); err != nil {
+		s.close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *session) prepare(opt Options) error {
+	info, err := s.root.Stat()
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+		return errors.New("expected a private, owner-only synthetic scratch directory")
+	}
+	if err := syscall.Flock(int(s.root.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return fmt.Errorf("lock synthetic run: %w", err)
+	}
+	if opt.Resume {
+		data, err := readFile(s.root, "run.json", 16<<10)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &s.record, json.RejectUnknownMembers(true)); err != nil {
+			return fmt.Errorf("invalid private run record: %w", err)
+		}
+	} else {
+		entries, err := s.root.Readdirnames(1)
+		if len(entries) != 0 || err != io.EOF {
+			return errors.New("a new synthetic run requires an empty directory")
+		}
+	}
+	project, err := openDir(s.root, "project", !opt.Resume)
+	if err != nil {
+		return err
+	}
+	defer project.Close()
+	s.base, err = openDir(project, "04_case", !opt.Resume)
+	if err != nil {
+		return err
+	}
+	info, err = s.base.Stat()
+	if err != nil {
+		return err
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	identity := fmt.Sprintf("%d:%d", stat.Dev, stat.Ino)
+	if opt.Resume {
+		if !s.valid(identity) {
+			return errors.New("inconsistent run record, case identity or input revision")
+		}
+		return nil
+	}
+	dir, err := openDir(s.base, "exports", true)
+	if err != nil {
+		return err
+	}
+	s.record = record{
+		Version: 1, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
+		Revision: revision(opt.Omit), Deadline: time.Now().Add(4 * time.Hour),
+	}
+	return dir.Close()
+}
+
+func (s *session) save() error {
+	data, err := json.Marshal(s.record)
+	if err != nil {
+		return err
+	}
+	return replaceFile(s.root, "run.json", append(data, '\n'))
+}
