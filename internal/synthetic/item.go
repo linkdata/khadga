@@ -20,7 +20,7 @@ import (
 const (
 	itemID     = "S.1"
 	outputName = "synthetic.txt"
-	outputPath = "04_case/exports/" + outputName
+	outputPath = "case/exports/" + outputName
 	expected   = "Synthetic observation.\n"
 	prompt     = "Item " + itemID + ". Write exactly \"Synthetic observation.\" followed by a newline to " + outputPath + "."
 )

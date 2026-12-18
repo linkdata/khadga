@@ -17,31 +17,37 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const assessUsage = "assess (-guest DIR [-keep] | -export FILE [-export FILE ...] | -resume DIR) [-gateway [-chat]]"
+const assessUsage = "[-gateway [-chat]] | assess (-guest DIR [-keep] | -export FILE [-export FILE ...] | -resume DIR) [-gateway [-chat]]"
 
 func assess(args []string, stdin io.Reader) error {
-	flags := flag.NewFlagSet("assess", flag.ContinueOnError)
-	guest := flags.String("guest", "", "synthetic guest capture directory containing serial.log and mem.raw")
-	var exports []string
-	flags.Func("export", "check a text export and keep the result (repeat for each file)", func(path string) error {
-		if path == "" {
-			return errors.New("empty export path")
-		}
-		exports = append(exports, path)
-		return nil
-	})
-	resume := flags.String("resume", "", "resume an existing private assessment directory")
+	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
 	gateway := flags.Bool("gateway", false, "use the configured private HTTPS model gateway with a bearer token on stdin")
 	chat := flags.Bool("chat", false, "use Chat Completions instead of Responses with -gateway")
-	keep := flags.Bool("keep", false, "also keep the synthetic project and images")
+	var guest, resume string
+	var keep bool
+	var exports []string
+	project := len(args) == 0 || args[0] != "assess"
+	if !project {
+		args = args[1:]
+		flags.StringVar(&guest, "guest", "", "synthetic guest capture directory containing serial.log and mem.raw")
+		flags.Func("export", "check a text export and keep the result (repeat for each file)", func(path string) error {
+			if path == "" {
+				return errors.New("empty export path")
+			}
+			exports = append(exports, path)
+			return nil
+		})
+		flags.StringVar(&resume, "resume", "", "resume an existing private assessment directory")
+		flags.BoolVar(&keep, "keep", false, "also keep the synthetic project and images")
+	}
 	err := flags.Parse(args)
 	modes := 0
-	for _, selected := range []bool{*guest != "", len(exports) > 0, *resume != ""} {
+	for _, selected := range []bool{project, guest != "", len(exports) > 0, resume != ""} {
 		if selected {
 			modes++
 		}
 	}
-	if err != nil || flags.NArg() != 0 || modes != 1 || (*guest == "" && *keep) || (*chat && !*gateway) {
+	if err != nil || flags.NArg() != 0 || modes != 1 || (guest == "" && keep) || (*chat && !*gateway) {
 		return errors.New("usage: khadga " + assessUsage)
 	}
 	cfg := settings.Defaults()
@@ -62,7 +68,16 @@ func assess(args []string, stdin io.Reader) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	root := *resume
+	opt := assessment.Options{Exports: exports, Resume: resume != "", Token: token, Chat: *chat, Monitor: os.Stderr}
+	if project {
+		dir, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "project state: %q\n", filepath.Join(dir, ".khadga"))
+		return writeMetrics(assessment.RunProject(ctx, dir, cfg, opt))
+	}
+	root := resume
 	if root == "" {
 		root, err = newAssessmentDir()
 		if err != nil {
@@ -70,8 +85,8 @@ func assess(args []string, stdin io.Reader) error {
 		}
 	}
 	fmt.Fprintln(os.Stderr, "assessment:", root)
-	result, runErr := assessment.Run(ctx, root, *guest, cfg, assessment.Options{Exports: exports, Resume: *resume != "", Token: token, Chat: *chat, Monitor: os.Stderr})
-	if *resume == "" && !*keep && (len(exports) == 0 || runErr != nil) {
+	result, runErr := assessment.Run(ctx, root, guest, cfg, opt)
+	if resume == "" && !keep && (len(exports) == 0 || runErr != nil) {
 		// Keep interrupted projects once the supervisor has saved a checkpoint.
 		if _, err := os.Lstat(filepath.Join(root, "run.json")); runErr == nil || errors.Is(err, os.ErrNotExist) {
 			if runErr != nil {
@@ -81,9 +96,13 @@ func assess(args []string, stdin io.Reader) error {
 			os.Remove(root) // Only succeeds when no log has been created.
 		}
 	}
+	return writeMetrics(result, runErr)
+}
+
+func writeMetrics(result assessment.Metrics, runErr error) error {
 	data, err := json.Marshal(result)
 	if err != nil {
-		return err
+		return errors.Join(runErr, err)
 	}
 	_, err = os.Stdout.Write(append(data, '\n'))
 	return errors.Join(runErr, err)

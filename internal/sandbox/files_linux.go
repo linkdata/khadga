@@ -24,7 +24,7 @@ func Edit(a Activity, rel, old, replacement string) error {
 }
 
 func update(a Activity, rel, text, match string) error {
-	if !fs.ValidPath(rel) || !a.Allows(rel) || (a == Synthetic && rel != "04_case/exports/synthetic.txt") {
+	if !fs.ValidPath(rel) || !a.Allows(rel) || (a == Synthetic && rel != "case/exports/synthetic.txt") {
 		return os.ErrPermission
 	}
 	dir, err := os.Open(Project)

@@ -40,10 +40,10 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("TMPDIR", scratch)
 	guest := t.TempDir()
-	if err := assess([]string{"-guest", guest, "-chat"}, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+	if err := assess([]string{"assess", "-guest", guest, "-chat"}, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 		t.Fatal("implicit gateway allowed")
 	}
-	if err := assess([]string{"-guest", guest}, nil); err == nil || !strings.Contains(err.Error(), "serial.log") {
+	if err := assess([]string{"assess", "-guest", guest}, nil); err == nil || !strings.Contains(err.Error(), "serial.log") {
 		t.Fatalf("expected stub to check fixture without settings, got %v", err)
 	}
 	path := filepath.Join(home, ".config/khadga/local.json")
@@ -54,10 +54,13 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"", "\r\n", strings.Repeat("x", 8193)} {
-		for _, mode := range []string{"-guest", "-export", "-resume"} {
-			err := assess([]string{mode, guest, "-gateway"}, strings.NewReader(token))
+		for _, args := range [][]string{
+			{"-gateway"}, {"-gateway", "-chat"},
+			{"assess", "-guest", guest, "-gateway"}, {"assess", "-export", guest, "-gateway"}, {"assess", "-resume", guest, "-gateway"},
+		} {
+			err := assess(args, strings.NewReader(token))
 			if err == nil || !strings.Contains(err.Error(), "credential") {
-				t.Fatalf("%s: expected credential check, got %v", mode, err)
+				t.Fatalf("%v: expected credential check, got %v", args, err)
 			}
 		}
 	}
@@ -70,7 +73,7 @@ func TestAssessmentResume(t *testing.T) {
 	home, root := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", home)
 	for _, args := range [][]string{nil, {"-resume", root, "-guest", root}, {"-resume", root, "-keep"}, {"-resume", root, "-chat"}} {
-		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+		if err := assess(append([]string{"assess"}, args...), nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Fatalf("%v: expected usage error, got %v", args, err)
 		}
 	}
@@ -81,7 +84,7 @@ func TestAssessmentResume(t *testing.T) {
 	if err := os.WriteFile(metrics, []byte("prior measurements"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := assess([]string{"-resume", root}, nil); err == nil || strings.Contains(err.Error(), "usage:") {
+	if err := assess([]string{"assess", "-resume", root}, nil); err == nil || strings.Contains(err.Error(), "usage:") {
 		t.Fatalf("expected missing checkpoint error, got %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "project")); err != nil {
@@ -103,7 +106,7 @@ func TestExportOptions(t *testing.T) {
 		{"-export", "a", "-chat"}, {"-export", "a", "-keep"}, {"-export", "a", "extra"},
 		{"-export", "", "-export", "a"}, {"-export", "a", "-export="},
 	} {
-		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+		if err := assess(append([]string{"assess"}, args...), nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Errorf("accepted %v: %v", args, err)
 		}
 	}
@@ -111,13 +114,63 @@ func TestExportOptions(t *testing.T) {
 	if err := os.WriteFile(src, []byte("one line\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := assess([]string{"-export", src}, nil); err == nil || !strings.Contains(err.Error(), "records") {
+	if err := assess([]string{"assess", "-export", src}, nil); err == nil || !strings.Contains(err.Error(), "records") {
 		t.Fatalf("expected export validation before model access: %v", err)
 	}
-	if err := assess([]string{"-export", src, "-export=" + src}, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+	if err := assess([]string{"assess", "-export", src, "-export=" + src}, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
 		t.Fatalf("expected both literal export paths to reach the inventory, got %v", err)
 	}
 	if files, err := os.ReadDir(filepath.Join(home, ".local/state/khadga/assessments")); err != nil || len(files) != 0 {
 		t.Fatal("failed import left private files")
+	}
+}
+
+func TestProjectOptions(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{
+		{"-chat"}, {"-resume", "."}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
+	} {
+		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Fatalf("accepted project arguments %v: %v", args, err)
+		}
+	}
+	if err := assess(nil, nil); err == nil || !strings.Contains(err.Error(), "evidence") {
+		t.Fatalf("expected a missing evidence error: %v", err)
+	}
+}
+
+// The sandbox re-execs the CLI test binary for each worker.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "assessment-worker" {
+		os.Exit(run(os.Args[1:]))
+	}
+	os.Exit(m.Run())
+}
+
+func TestSandboxProjectCLI(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	if err := os.Mkdir("evidence", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("evidence/events.txt", []byte("port=3051\nport=3052\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if run(nil) != 0 {
+		t.Fatal("bare invocation failed")
+	}
+	before, err := os.ReadFile(".khadga/chat.jsonl")
+	if err != nil || len(before) == 0 {
+		t.Fatalf("missing project chat: %v", err)
+	}
+	if run(nil) != 0 {
+		t.Fatal("automatic resume failed")
+	}
+	if after, err := os.ReadFile(".khadga/chat.jsonl"); err != nil || string(after) != string(before) {
+		t.Fatal("automatic resume changed completed project chat")
 	}
 }

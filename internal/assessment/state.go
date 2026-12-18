@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+
 	"strings"
 	"syscall"
 	"time"
@@ -33,18 +34,19 @@ type session struct {
 }
 
 type record struct {
-	Version       int        `json:"version"`
-	Revision      string     `json:"revision"`
-	Inventory     Inventory  `json:"inventory"`
-	CaseDeadline  time.Time  `json:"case_deadline"`
-	FinalDeadline time.Time  `json:"final_deadline,omitzero"`
-	Sessions      []session  `json:"sessions"`
-	Stage         string     `json:"stage,omitempty"`
-	Date          string     `json:"release_date,omitempty"`
-	Stopped       bool       `json:"stopped,omitzero"`
-	Replay        []exchange `json:"replay,omitempty"`
-	Sequence      int        `json:"sequence"`
-	Events        []entry    `json:"events,omitempty"`
+	Guidance      []guidanceFile `json:"guidance,omitempty"`
+	Version       int            `json:"version"`
+	Revision      string         `json:"revision"`
+	Inventory     Inventory      `json:"inventory"`
+	CaseDeadline  time.Time      `json:"case_deadline"`
+	FinalDeadline time.Time      `json:"final_deadline,omitzero"`
+	Sessions      []session      `json:"sessions"`
+	Stage         string         `json:"stage,omitempty"`
+	Date          string         `json:"release_date,omitempty"`
+	Stopped       bool           `json:"stopped,omitzero"`
+	Replay        []exchange     `json:"replay,omitempty"`
+	Sequence      int            `json:"sequence"`
+	Events        []entry        `json:"events,omitempty"`
 	Metrics       `json:"metrics"`
 }
 
@@ -61,6 +63,19 @@ func (s *run) lock(resume bool) error {
 		return fmt.Errorf("lock assessment: %w", err)
 	}
 	s.Revision = hash(fmt.Sprintf("%s:%d:%d", s.Revision, stat.Dev, stat.Ino))
+	if s.projectDir != nil {
+		info, err := s.projectDir.Stat()
+		if err != nil {
+			return err
+		}
+		project := info.Sys().(*syscall.Stat_t)
+		s.Revision = hash(fmt.Sprintf("%s:project:%d:%d:%s", s.Revision, project.Dev, project.Ino, guidancePrompt(s.Guidance)))
+		if resume {
+			if err := checkStateFiles(s.root); err != nil {
+				return err
+			}
+		}
+	}
 	if !resume {
 		if s.Probe {
 			s.probeBudget()
@@ -77,6 +92,12 @@ func (s *run) lock(resume bool) error {
 	var saved record
 	if json.Unmarshal(data, &saved, json.RejectUnknownMembers(true)) != nil {
 		return errors.New("invalid assessment record")
+	}
+	if err := checkGuidance(saved.Guidance, s.Guidance); err != nil {
+		return err
+	}
+	if (s.projectDir != nil) != (len(saved.Inventory.Files) > 0) {
+		return errors.New("wrong project or assessment mode")
 	}
 	if saved.Metrics.Probe {
 		s.probeBudget()
@@ -99,6 +120,12 @@ func (r record) valid() bool {
 	n := len(r.Sessions)
 	order := []sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
 	m := r.Metrics
+	if m.Outcome == inventoried {
+		return m.Probe && len(r.Inventory.Files) > 0 && r.Inventory.InventoryOnly != "" && r.Inventory.Sources == "" &&
+			r.Inventory.Exports == [maxExports]export{} && !r.Stopped && r.Date == "" && !r.CaseDeadline.IsZero() &&
+			r.FinalDeadline.IsZero() && n == 0 && len(m.Phases) == 1 && m.Phases[0].Activity == sandbox.Validate &&
+			r.Reviews == 0 && r.ReviewedSHA256 == "" && len(r.Replay) == 0 && len(r.Events) == 0 && r.Sequence == 0
+	}
 	if m.Probe {
 		order = []sandbox.Activity{sandbox.Probe, sandbox.Review}
 		if n > 0 && r.Sessions[0].Outcome == "rejected" {
@@ -294,12 +321,31 @@ func (s *run) flush() error {
 // Mutable directories have a closed inventory. Check every slot, including
 // the empty placeholders that may be writable in the analysis sandbox.
 func (s *run) reconcile() error {
-	expected := map[string]string{"case-brief.md": brief, "04_case/log.md": "", "04_case/findings.md": "", reviewPath: "", manifestPath: ""}
-	counts := map[string]int{".": 4, "04_case": 4, "04_case/exports": 0, "05_report": 1}
-	paths := []string{"case-brief.md", "04_case/log.md", "04_case/findings.md", coveragePath, reportPath, reviewPath, manifestPath}
-	if s.Probe {
+	expected := map[string]string{"case-brief.md": brief, "case/log.md": "", "case/findings.md": "", reviewPath: "", manifestPath: ""}
+	counts := map[string]int{".": 4, "case": 4, "case/exports": 0, "report": 1}
+	paths := []string{"case-brief.md", "case/log.md", "case/findings.md", coveragePath, reportPath, reviewPath, manifestPath}
+	if s.projectDir != nil {
+		current, err := readGuidance(s.projectDir)
+		if err != nil {
+			return err
+		}
+		if err := checkGuidance(s.Guidance, current); err != nil {
+			return err
+		}
+		data, err := s.Inventory.inventoryJSON()
+		if err != nil {
+			return err
+		}
+		expected = map[string]string{inventoryPath: string(data)}
+		paths = []string{inventoryPath}
+		if s.Outcome != inventoried {
+			expected[findingPath], expected[reviewPath] = "", ""
+			paths = append(paths, findingPath, reviewPath)
+		}
+		counts = map[string]int{"case": len(paths), "report": 0}
+	} else if s.Probe {
 		expected = map[string]string{findingPath: "", reviewPath: ""}
-		counts = map[string]int{".": 2, "evidence": 0, "04_case": 2}
+		counts = map[string]int{".": 2, "evidence": 0, "case": 2}
 		paths = []string{findingPath, reviewPath}
 		for i, src := range s.Inventory.Exports {
 			if src.SHA256 == "" {
@@ -338,7 +384,7 @@ func (s *run) reconcile() error {
 	}
 	if s.Date != "" {
 		if _, err := os.Lstat(filepath.Join(s.project, marker)); err == nil {
-			counts["04_case"]++
+			counts["case"]++
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -349,7 +395,11 @@ func (s *run) reconcile() error {
 		if err != nil {
 			return err
 		}
-		data, err := localfile.Read(dir, filepath.Base(path), maxText)
+		limit := maxText
+		if path == inventoryPath {
+			limit = maxInventoryBytes
+		}
+		data, err := localfile.Read(dir, filepath.Base(path), int64(limit))
 		dir.Close()
 		want, exists := expected[path]
 		if !exists && errors.Is(err, os.ErrNotExist) {

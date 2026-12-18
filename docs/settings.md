@@ -1,6 +1,6 @@
 # Local settings
 
-The offline assessment needs no settings file. For a private gateway,
+Offline projects and scratch exercises need no settings file. For a private gateway,
 see [model access](go-assessment.md#use-a-private-model).
 
 Use `khadga check-settings` to validate `~/.config/khadga/local.json` without
@@ -35,7 +35,7 @@ integer. The export check requires at least four turns and caps each session
 at five turns.
 Mount entries must be clean absolute paths.
 
-The supervisor reads the file once before starting work. It accepts a
+With `-gateway` the supervisor reads the file once before starting work. It accepts a
 single JSON object up to 1 MiB and rejects duplicate or unknown fields,
 `null` and trailing data. The path from the home directory to `local.json`
 must contain no symlinks. Field names are case-sensitive. Values stay

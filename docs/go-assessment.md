@@ -1,14 +1,66 @@
-# Assessments and export checks
+# Projects and assessments
 
 The [examiner’s guide](../README.md) covers installation and an offline
-example. Both exercises use the same sandbox and restart checks. Each run
-has its own private logs. Both use a local stub unless you select a gateway.
+example. The default model is a local stub. Use a separate private folder
+for each investigation and protect its entire contents as case data.
+
+## Project folders
+
+Start `khadga` in the parent of `evidence/`. Repeat the same command in
+that directory after an interruption. Only one supervisor can use the
+project at a time. No run ID or resume flag is needed.
+
+| Path | Purpose |
+|---|---|
+| `evidence/` | Original files. A read-only worker inventories the tree in filename order, including nested files. |
+| Top-level `*.md` and `*.txt` | Optional examiner instructions, questions and context. |
+| `case/inventory.json` | Source IDs, names relative to `evidence/`, byte counts and SHA-256 digests. |
+| `case/findings.md` and `case/review.md` | Findings and fresh review for text coverage. |
+| `report/` | Reserved for later report work. |
+| `.khadga/` | Private checkpoint, ordered chat and metrics. Keep this directory intact. |
+
+Use regular files with UTF-8 filenames. Links and special files are
+rejected. Files stay in place. The inventory includes at most 10,000 files
+and must fit in 8 MiB of JSON. Preserve evidence provenance separately.
+
+**Text coverage** runs when the entire evidence set fits the
+[export limits](#check-export-coverage). Project mode also accepts a single
+record. The model sees source IDs and all records. Look up an ID in the
+inventory and count lines from one in that file. For binary, empty,
+oversized or otherwise unsuitable inputs, Khadga inventories the entire
+set, explains why it stopped and makes no model requests. It does not
+extract records from images. To examine selected text exports separately,
+use the scratch command below.
+
+### Examiner guidance
+
+Khadga lists the selected files before the first request. Use visible,
+regular UTF-8 files ending in lowercase `.md` or `.txt`, up to 16 files and
+8 KiB combined. Selection is confined to the project root. Hidden files
+and subdirectories are ignored. Invalid guidance stops startup.
+
+The analysis prompt contains each file's name, SHA-256 and text in filename
+order. Guidance can reach the model and private chat. A file named
+`evidence/brief.md` is always evidence. The examiner can guide priorities,
+but only the cited records can support a finding. The brief cannot change
+permissions, settings, tools or required checks. The reviewer sees only
+the proposed findings and supporting records.
+
+### Automatic resume
+
+Recovery starts with the first saved checkpoint. Khadga checks the project
+identity, guidance, model settings, deadlines, evidence inventory and saved
+outputs. A completed project is verified without repeating model requests.
+If state conflicts or a file changed, preserve the project and investigate
+the diagnostic. Do not remove the checkpoint to force a restart. To change
+scope or guidance, start a separate project. There is no migration of old
+scratch runs.
 
 ## Check export coverage
 
-Use `khadga assess -export FILE` and repeat `-export` for each additional
+For a scratch check, use `khadga assess -export FILE` and repeat `-export` for each additional
 file. Prepare the exports with a trusted forensic tool and keep their
-provenance separately. Khadga cannot open a disk image directly.
+provenance separately. Khadga cannot analyze a disk image directly.
 
 Select 1–8 distinct regular files with at least one record each. Together
 they must fit in 8 KiB and contain 2–200 nonblank UTF-8 records separated
@@ -25,7 +77,7 @@ and then at the returned `next_offset`. **Every selected record goes to
 the model.** The range offsets refer to this labelled stream. Citations use
 line numbers starting at one in each original file.
 
-The analysis worker can write only `project/04_case/findings.md`. Read each
+The analysis worker can write only `project/case/findings.md`. Read each
 row as a source ID, full SHA-256 digest, claim type, line numbers and literal
 value. For example, after the ID and digest, `repeat 2,5 port=3051` says
 both lines 2 and 5 contain that field.
@@ -45,7 +97,7 @@ requests and is capped at five per session. A spare request can cover a
 disconnect or interruption. Use `-resume` while budget remains.
 
 A separate reviewer receives the proposed rows and only the cited records.
-It can write only `project/04_case/review.md`. A second rejected finding or
+It can write only `project/case/review.md`. A second rejected finding or
 a failed review leaves the check `INCOMPLETE`. The offline stub takes each
 first line and scripts a passing review. With a gateway, a fresh session
 of the selected model reviews the rows.
@@ -69,8 +121,8 @@ printf '%s\n' 'ISFTEST_ENV=envmarker42' 'ISFTEST-KMSG test kernel log line' \
 khadga assess -guest . -keep
 ```
 
-Read the report in `project/05_report/assessment.md` and the review in
-`project/04_case/review.md`. A missing `project/04_case/REPORT_DONE` means
+Read the report in `project/report/assessment.md` and the review in
+`project/case/review.md`. A missing `project/case/REPORT_DONE` means
 the exercise is unfinished. The expected release is `COMPLETE` with the
 forensic verdict `Inconclusive`.
 
@@ -91,7 +143,10 @@ Neither raw RAM nor arbitrary serial output is sent to the model.
 
 Get operator approval before using a shared model server. Set the private
 [local settings](settings.md) to the HTTPS host, port and
-model ID. Pipe a bearer token from a trusted credential helper into
+model ID. For a project, pipe a bearer token from a trusted credential helper
+into `khadga -gateway` or `khadga -gateway -chat`. Supply the same flags
+and a fresh token each time you restart. Check that the selected guidance
+and all text evidence can go to this server. For scratch exercises use
 `khadga assess -export FILE -gateway` or
 `khadga assess -guest DIR -gateway -keep`. Keep credentials out of command
 arguments, source files and logs. Only the supervisor reads the token.
@@ -121,7 +176,7 @@ retention policy.
    that approval to the SHA-256 manifest of the report, coverage, brief,
    disk, RAM and serial log. A read-only worker reopens the files. The
    supervisor checks the result, saves the decision in `run.json` and writes
-   `04_case/REPORT_DONE`. An incomplete exercise earns no marker.
+   `case/REPORT_DONE`. An incomplete exercise earns no marker.
 
 ## Monitor and retain the chat
 
@@ -131,8 +186,9 @@ then follow returned reasoning, assistant text, calls, injected changes
 and tool results as turns complete. Partial stream fragments cannot
 authorize writes. The monitor escapes terminal controls.
 
-Khadga retains a single ordered `chat.jsonl` in a fresh private directory
-under `~/.local/state/khadga/assessments/`. It records UTC timestamps,
+Khadga retains one ordered `chat.jsonl` in the project’s `.khadga/`
+directory. Scratch assessments use a private directory under
+`~/.local/state/khadga/assessments/`. The chat records UTC timestamps,
 sequence numbers, session and turn numbers, activities, roles and content.
 Each session starts with a fresh prompt. Call IDs connect reads and writes
 to tool results. Reasoning appears in sequence when the server returns text.
@@ -148,7 +204,9 @@ response and tool result needed to replay the current session.
 
 ## Resume an assessment
 
-Use the directory printed on stderr, one level above `project/`.
+For a project, repeat the original `khadga` command in its root.
+For a scratch assessment, use the directory printed on stderr, one level
+above `project/`.
 
 ```sh
 khadga assess -resume DIR
@@ -179,7 +237,7 @@ Time spent offline counts against the case and current item deadlines.
 The coverage retry shares its original deadline. A request interrupted
 in flight still spends its reserved turn. Restarting cannot grant more
 turns, writes, corrections or reviews. A completed guest run with its project
-retained needs no model requests to restore a missing `04_case/REPORT_DONE`.
+retained needs no model requests to restore a missing `case/REPORT_DONE`.
 The supervisor rechecks the reviewed files and restores the original release date only
 if approval still holds.
 

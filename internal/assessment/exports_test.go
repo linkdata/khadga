@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -48,7 +49,7 @@ func TestExportInventory(t *testing.T) {
 			t.Fatalf("invalid private project file %s: %v", path, err)
 		}
 	}
-	if got, err := inspectProbe(project); err != nil || got != want {
+	if got, err := inspectProbe(project); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("sandbox inventory changed: %v", err)
 	}
 	reversed, err := prepareProbe(testProject(t), []string{paths[1], paths[0]})
@@ -70,7 +71,7 @@ func TestExportInventory(t *testing.T) {
 	if err := os.WriteFile(path, []byte(first+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := inspectProbe(project); err != nil || got.Sources != want.Sources || got == want {
+	if got, err := inspectProbe(project); err != nil || got.Sources != want.Sources || reflect.DeepEqual(got, want) {
 		t.Fatal("adding a final LF must change the digest even when the displayed records match")
 	}
 	if err := os.WriteFile(path+".extra", []byte(second), 0600); err != nil {

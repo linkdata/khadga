@@ -59,20 +59,23 @@ func SelfTest(a Activity, relay bool) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return errors.New("unexpected relay mount")
 	}
-	for _, path := range []string{"/", "/run", Project, "04_case", "case-brief.md", "evidence", "03_venv",
-		"04_case/progress.md", "04_case/REPORT_DONE", "04_case/log.md", "04_case/findings.md",
-		"04_case/exports", "04_case/review.md", "05_report", "05_report/cited-files.sha256"} {
+	if _, err := os.Lstat(".khadga"); !errors.Is(err, os.ErrNotExist) {
+		return errors.New("private supervisor state exposed")
+	}
+	for _, path := range []string{"/", "/run", Project, "case", "case-brief.md", "evidence", "venv",
+		"case/progress.md", "case/REPORT_DONE", "case/log.md", "case/findings.md",
+		"case/exports", "case/review.md", "report", "report/cited-files.sha256"} {
 		var stat syscall.Statfs_t
 		err := syscall.Statfs(path, &stat)
 		writable := a.Allows(path)
 		switch path {
-		case "04_case/exports":
+		case "case/exports":
 			writable = a == Analysis || a == Synthetic
-		case "05_report":
+		case "report":
 			writable = a == Draft || a == Fix
 		}
-		manifest := path == "05_report/cited-files.sha256" && (a == Draft || a == Fix)
-		if err == syscall.ENOENT && !manifest && !writable && path != "04_case" && path != Project {
+		manifest := path == "report/cited-files.sha256" && (a == Draft || a == Fix)
+		if err == syscall.ENOENT && !manifest && !writable && path != "case" && path != Project {
 			continue
 		}
 		const readOnly = 1 // ST_RDONLY

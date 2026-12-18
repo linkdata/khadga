@@ -61,7 +61,8 @@ func (s *run) launch(ctx context.Context, t task) (result, error) {
 	child, cancel := context.WithCancel(ctx)
 	defer cancel()
 	reader, output := io.Pipe()
-	cfg := sandbox.Config{Project: s.project, Binary: s.binary, Activity: t.Activity, Args: []string{"assessment-worker"}, Stdin: input, Stdout: output}
+	t.ProjectMode = s.projectDir != nil
+	cfg := sandbox.Config{Project: s.project, ProjectMode: t.ProjectMode, Binary: s.binary, Activity: t.Activity, Args: []string{"assessment-worker"}, Stdin: input, Stdout: output}
 	if t.Model != nil {
 		cfg.Socket = s.socket
 	}

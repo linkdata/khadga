@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -43,12 +44,12 @@ func TestFixture(t *testing.T) {
 	if err := prepare(project, guest); err == nil {
 		t.Fatal("overwrote a nonempty project")
 	}
-	for _, path := range []string{"04_case/log.md", "04_case/findings.md", "04_case/review.md", "05_report/cited-files.sha256"} {
+	for _, path := range []string{"case/log.md", "case/findings.md", "case/review.md", "report/cited-files.sha256"} {
 		if data, err := os.ReadFile(filepath.Join(project, path)); err != nil || len(data) != 0 {
 			t.Fatalf("expected empty %s, got %d bytes: %v", path, len(data), err)
 		}
 	}
-	if entries, err := os.ReadDir(filepath.Join(project, "04_case/exports")); err != nil || len(entries) != 0 {
+	if entries, err := os.ReadDir(filepath.Join(project, "case/exports")); err != nil || len(entries) != 0 {
 		t.Fatalf("unexpected exports: %v, %v", entries, err)
 	}
 	inv, err := inspect(project)
@@ -72,7 +73,7 @@ func TestFixture(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(project, "evidence/mem.raw"), []byte("x"+ram[1:]), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if after, err := inspect(project); err != nil || after == inv {
+	if after, err := inspect(project); err != nil || reflect.DeepEqual(after, inv) {
 		t.Fatalf("unexpected inventory after mutation: %v", err)
 	}
 }

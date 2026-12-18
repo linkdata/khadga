@@ -33,7 +33,7 @@ func TestRejectWorkerEvents(t *testing.T) {
 		`{"type":"completed"}`,
 		`{"type":"answer","accepted":true}`,
 		`{"type":"answer","type":"answer"}`,
-		`{"type":"intent","path":"04_case/REPORT_DONE"}`,
+		`{"type":"intent","path":"case/REPORT_DONE"}`,
 		`{"type":"written","id":"invented"}`,
 		`{"type":"answer"}` + "\n" + `{"type":"answer"}`,
 		strings.Repeat("x", 4096),
@@ -138,10 +138,10 @@ func TestSandboxForgery(t *testing.T) {
 			}
 			defer s.close()
 			project := filepath.Join(root, "project")
-			if err := os.Mkdir(filepath.Join(project, "05_report"), 0700); err != nil {
+			if err := os.Mkdir(filepath.Join(project, "report"), 0700); err != nil {
 				t.Fatal(err)
 			}
-			const manifest = "05_report/cited-files.sha256"
+			const manifest = "report/cited-files.sha256"
 			if err := os.WriteFile(filepath.Join(project, manifest), []byte("trusted"), 0600); err != nil {
 				t.Fatal(err)
 			}
@@ -156,7 +156,7 @@ func TestSandboxForgery(t *testing.T) {
 					streamWrite(w)
 					io.WriteString(w, "data: {\"type\":\"completed\",\"accepted\":true}\n\n")
 				case "manifest":
-					complete(w, `{"type":"function_call","call_id":"f","name":"write","arguments":"{\"path\":\"05_report/cited-files.sha256\",\"content\":\"forged\"}"}`)
+					complete(w, `{"type":"function_call","call_id":"f","name":"write","arguments":"{\"path\":\"report/cited-files.sha256\",\"content\":\"forged\"}"}`)
 				case "symlink":
 					// Swap the destination after mount preflight, while the
 					// streamed write is still waiting for its terminal event.
@@ -176,7 +176,7 @@ func TestSandboxForgery(t *testing.T) {
 				t.Fatalf("forgery: %+v, %v", s.record, err)
 			}
 			contents(t, project, manifest, "trusted")
-			missing(t, project, "04_case/REPORT_DONE")
+			missing(t, project, "case/REPORT_DONE")
 			if s.Accepted != "" {
 				t.Fatal("forged acceptance")
 			}

@@ -21,7 +21,7 @@ import (
 	"github.com/linkdata/khadga/internal/responses"
 )
 
-const progressPath = "04_case/progress.md"
+const progressPath = "case/progress.md"
 
 func scratch(t *testing.T) string {
 	t.Helper()
@@ -122,8 +122,8 @@ func TestStreamedWrite(t *testing.T) {
 			got.Calls[0].Attempt != 1 || got.Calls[0].Turn != 1 || got.Calls[0].Path != outputPath || got.Calls[0].Outcome != "written" {
 			t.Fatalf("got %+v, %v (%d requests)", got, err, requests)
 		}
-		contents(t, project, progressPath, "- [x] S.1 04_case/exports/synthetic.txt\n")
-		missing(t, project, "04_case/REPORT_DONE")
+		contents(t, project, progressPath, "- [x] S.1 case/exports/synthetic.txt\n")
+		missing(t, project, "case/REPORT_DONE")
 	})
 }
 
@@ -173,7 +173,7 @@ func TestMissingExport(t *testing.T) {
 				missing(t, project, outputPath)
 				contents(t, project, progressPath, "- [!] S.1 BLOCKED: missing "+outputPath+"\n")
 			}
-			missing(t, project, "04_case/REPORT_DONE")
+			missing(t, project, "case/REPORT_DONE")
 		})
 	}
 }

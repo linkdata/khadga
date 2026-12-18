@@ -13,12 +13,12 @@ import (
 func mountFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	for _, name := range []string{"04_case/exports", "05_report", "evidence"} {
+	for _, name := range []string{"case/exports", "report", "evidence"} {
 		if err := os.MkdirAll(filepath.Join(root, name), 0700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"04_case/log.md", "04_case/findings.md", "04_case/review.md", "05_report/cited-files.sha256"} {
+	for _, name := range []string{"case/log.md", "case/findings.md", "case/review.md", "report/cited-files.sha256"} {
 		if err := os.WriteFile(filepath.Join(root, name), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -29,17 +29,17 @@ func mountFixture(t *testing.T) string {
 func TestActivityMounts(t *testing.T) {
 	root := mountFixture(t)
 	for activity, writable := range map[Activity][]string{
-		Synthetic: {"04_case/exports"},
-		Probe:     {"04_case/findings.md"},
-		Analysis:  {"04_case/log.md", "04_case/findings.md", "04_case/exports"},
-		Draft:     {"05_report"},
-		Fix:       {"05_report"},
-		Review:    {"04_case/review.md"},
+		Synthetic: {"case/exports"},
+		Probe:     {"case/findings.md"},
+		Analysis:  {"case/log.md", "case/findings.md", "case/exports"},
+		Draft:     {"report"},
+		Fix:       {"report"},
+		Review:    {"case/review.md"},
 		Validate:  nil,
 		Finalize:  nil,
 	} {
 		t.Run(string(activity), func(t *testing.T) {
-			args, files, err := mounts(root, activity)
+			args, files, err := (Config{Project: root, Activity: activity}).mounts()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -48,7 +48,7 @@ func TestActivityMounts(t *testing.T) {
 			}
 			paths := append([]string{"."}, writable...)
 			if activity == Draft || activity == Fix {
-				paths = append(paths, "05_report/cited-files.sha256")
+				paths = append(paths, "report/cited-files.sha256")
 			}
 			if len(paths) != len(files) || len(args) != 3*len(files) {
 				t.Fatalf("unexpected mounts %v with %d fds", args, len(files))
@@ -73,23 +73,23 @@ func TestActivityMounts(t *testing.T) {
 			}
 
 			for rel, allowed := range map[string]bool{
-				"04_case/log.md":             activity == Analysis,
-				"04_case/findings.md":        activity == Analysis || activity == Probe,
-				"04_case/exports/nested/out": activity == Analysis || activity == Synthetic,
-				"04_case/review.md":          activity == Review,
-				"05_report/index.md":         activity == Draft || activity == Fix,
+				"case/log.md":             activity == Analysis,
+				"case/findings.md":        activity == Analysis || activity == Probe,
+				"case/exports/nested/out": activity == Analysis || activity == Synthetic,
+				"case/review.md":          activity == Review,
+				"report/index.md":         activity == Draft || activity == Fix,
 			} {
 				if activity.Allows(rel) != allowed {
 					t.Errorf("Allows(%q) should be %t", rel, allowed)
 				}
 			}
 			for _, rel := range []string{
-				"", ".", "/project/04_case/log.md", "../04_case/log.md",
-				"04_case/progress.md", "04_case/REPORT_DONE", "04_case/exports",
-				"04_case/exports-old/out", "04_case/exports/../progress.md",
-				"04_case/log.md/nested", "05_report//out", "05_report/./out",
-				"05_report/bad\x00name", "05_report/..\\other", "05_report/../case-brief.md",
-				"05_report/cited-files.sha256", "05_report/cited-files.sha256/nested",
+				"", ".", "/project/case/log.md", "../case/log.md",
+				"case/progress.md", "case/REPORT_DONE", "case/exports",
+				"case/exports-old/out", "case/exports/../progress.md",
+				"case/log.md/nested", "report//out", "report/./out",
+				"report/bad\x00name", "report/..\\other", "report/../case-brief.md",
+				"report/cited-files.sha256", "report/cited-files.sha256/nested",
 				"case-brief.md", "evidence/a",
 			} {
 				if activity.Allows(rel) {
@@ -102,13 +102,50 @@ func TestActivityMounts(t *testing.T) {
 
 func rejectMount(t *testing.T, root string, activity Activity) {
 	t.Helper()
-	args, files, err := mounts(root, activity)
+	rejectPlan(t, Config{Project: root, Activity: activity})
+}
+
+func rejectPlan(t *testing.T, cfg Config) {
+	t.Helper()
+	args, files, err := cfg.mounts()
 	for _, f := range files {
 		f.Close()
 	}
 	if err == nil || len(args) != 0 || len(files) != 0 {
 		t.Fatalf("unexpected mount result: %v, %d descriptors, %v", args, len(files), err)
 	}
+}
+
+func TestProjectModeBindings(t *testing.T) {
+	root := mountFixture(t)
+	for _, a := range []Activity{Synthetic, Analysis, Draft, Fix, Finalize} {
+		rejectPlan(t, Config{Project: root, Activity: a, ProjectMode: true})
+	}
+	dir := filepath.Join(root, "case")
+	if err := os.Rename(dir, dir+".old"); err != nil {
+		t.Fatal(err)
+	}
+	// Validation can run before case/ exists. No parent directory may be exposed.
+	cfg := Config{Project: root, Activity: Validate, ProjectMode: true}
+	args, files, err := cfg.mounts()
+	for _, f := range files {
+		defer f.Close()
+	}
+	if err != nil || len(files) != 1 || !slices.Equal(args, []string{"--dir", "/project/case", "--ro-bind-fd", "3", "/project/evidence"}) {
+		t.Fatalf("unexpected validation mounts %v: %v", args, err)
+	}
+	if err := os.Symlink(dir+".old", dir); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Activity = Probe
+	rejectPlan(t, cfg)
+	cfg.Activity = Review
+	rejectPlan(t, cfg)
+	if err := os.Symlink("../case.old", filepath.Join(root, "evidence", "link")); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Activity = Validate
+	rejectPlan(t, cfg)
 }
 
 func TestUnsafeProjectMounts(t *testing.T) {
@@ -126,12 +163,12 @@ func TestUnsafeProjectMounts(t *testing.T) {
 
 	for name, create := range map[string]func(string) error{
 		"symlink":   func(p string) error { return os.Symlink("../log.md", p) },
-		"hard link": func(p string) error { return os.Link(filepath.Join(root, "04_case/log.md"), p) },
+		"hard link": func(p string) error { return os.Link(filepath.Join(root, "case/log.md"), p) },
 		"fifo":      func(p string) error { return syscall.Mkfifo(p, 0600) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			project := mountFixture(t)
-			if err := create(filepath.Join(project, "04_case/exports/unexpected")); err != nil {
+			if err := create(filepath.Join(project, "case/exports/unexpected")); err != nil {
 				t.Fatal(err)
 			}
 			rejectMount(t, project, Analysis)
@@ -142,9 +179,9 @@ func TestUnsafeProjectMounts(t *testing.T) {
 
 func TestMissingOrWrongMountTarget(t *testing.T) {
 	for activity, target := range map[Activity]string{
-		Probe: "04_case/findings.md",
-		Draft: "05_report/cited-files.sha256",
-		Fix:   "05_report/cited-files.sha256",
+		Probe: "case/findings.md",
+		Draft: "report/cited-files.sha256",
+		Fix:   "report/cited-files.sha256",
 	} {
 		root := mountFixture(t)
 		path := filepath.Join(root, target)
@@ -161,14 +198,14 @@ func TestMissingOrWrongMountTarget(t *testing.T) {
 
 func TestSwappedMountSource(t *testing.T) {
 	root := mountFixture(t)
-	_, files, err := mounts(root, Synthetic)
+	_, files, err := (Config{Project: root, Activity: Synthetic}).mounts()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, f := range files {
 		defer f.Close()
 	}
-	src := filepath.Join(root, "04_case/exports")
+	src := filepath.Join(root, "case/exports")
 	if err := os.Rename(src, src+".old"); err != nil {
 		t.Fatal(err)
 	}

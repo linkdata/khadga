@@ -181,7 +181,7 @@ func TestAcceptedExportChanged(t *testing.T) {
 					t.Fatalf("stale acceptance after %s: %+v, %v", change, after, err)
 				}
 				contents(t, project, progressPath, got.Progress+"\n")
-				missing(t, project, "04_case/REPORT_DONE")
+				missing(t, project, "case/REPORT_DONE")
 			}
 			if change == "overwrite" {
 				contents(t, project, outputPath, replacement)

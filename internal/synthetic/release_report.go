@@ -53,7 +53,7 @@ func readReport(dir *os.File) (reportSnapshot, error) {
 		}
 		text, ok := strings.CutPrefix(string(data), part.header)
 		if !ok || !utf8.Valid(data) || strings.TrimSpace(text) == "" ||
-			strings.Contains(text, "04_case") || strings.Contains(text, "Source:") {
+			strings.Contains(text, "case/") || strings.Contains(text, "Source:") {
 			return reportSnapshot{}, fmt.Errorf("invalid report part %s", part.name)
 		}
 		body[part.name] = strings.TrimSuffix(text, "\n")

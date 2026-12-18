@@ -26,7 +26,7 @@ const (
 	Finalize  Activity = "finalize"
 )
 
-// Bind the project first, then grant only the needed exceptions. A nested
+// Scratch runs bind their whole tree and grant only the needed exceptions. A nested
 // read-only file mount protects the supervisor's manifest against replacement
 // as well as truncation, even while the rest of the report is writable.
 type binding struct {
@@ -37,19 +37,19 @@ type binding struct {
 
 func (a Activity) bindings() []binding {
 	base := []binding{{path: ".", dir: true, readOnly: true}}
-	exports := binding{path: "04_case/exports", dir: true}
+	exports := binding{path: "case/exports", dir: true}
 	switch a {
 	case Synthetic:
 		return append(base, exports)
 	case Probe:
-		return append(base, binding{path: "04_case/findings.md"})
+		return append(base, binding{path: "case/findings.md"})
 	case Analysis:
-		return append(base, binding{path: "04_case/log.md"}, binding{path: "04_case/findings.md"}, exports)
+		return append(base, binding{path: "case/log.md"}, binding{path: "case/findings.md"}, exports)
 	case Draft, Fix:
-		return append(base, binding{path: "05_report", dir: true},
-			binding{path: "05_report/cited-files.sha256", readOnly: true})
+		return append(base, binding{path: "report", dir: true},
+			binding{path: "report/cited-files.sha256", readOnly: true})
 	case Review:
-		return append(base, binding{path: "04_case/review.md"})
+		return append(base, binding{path: "case/review.md"})
 	case Validate, Finalize:
 		return base
 	default:
@@ -78,26 +78,38 @@ func (a Activity) Allows(rel string) bool {
 
 // mounts returns bubblewrap arguments and pinned descriptors for cmd.ExtraFiles
 // (starting at fd 3). The caller closes the descriptors after starting bwrap.
-func mounts(project string, activity Activity) (args []string, files []*os.File, err error) {
-	plan := activity.bindings()
+func (cfg Config) mounts() (args []string, files []*os.File, err error) {
+	project := cfg.Project
+	plan := cfg.Activity.bindings()
 	if len(plan) == 0 {
-		return nil, nil, fmt.Errorf("unknown sandbox activity %q", activity)
+		return nil, nil, fmt.Errorf("unknown sandbox activity %q", cfg.Activity)
+	}
+	// A real project also holds private state and examiner files. Never bind
+	// its root, even temporarily. Review receives cited records via stdin.
+	if cfg.ProjectMode {
+		switch cfg.Activity {
+		case Validate, Probe:
+			plan[0].path = "evidence"
+		case Review:
+			plan = plan[1:]
+		default:
+			return nil, nil, fmt.Errorf("unsupported project activity %q", cfg.Activity)
+		}
+		args = append(args, "--dir", Project+"/case")
 	}
 	if !filepath.IsAbs(project) || project == "/" || filepath.Clean(project) != project {
 		return nil, nil, fmt.Errorf("expected a clean absolute project directory")
 	}
-	root, err := os.Open("/")
+	host, err := os.Open("/")
 	if err != nil {
 		return nil, nil, err
 	}
-	for part := range strings.SplitSeq(project[1:], "/") {
-		next, err := openChild(root, part, pathOnly|syscall.O_DIRECTORY)
-		root.Close()
-		if err != nil {
-			return nil, nil, err
-		}
-		root = next
+	defer host.Close()
+	root, err := pinPath(host, project[1:])
+	if err != nil {
+		return nil, nil, err
 	}
+	defer root.Close()
 
 	pins := make(map[string]*os.File)
 	defer func() {
@@ -107,8 +119,17 @@ func mounts(project string, activity Activity) (args []string, files []*os.File,
 			}
 		}
 	}()
-	if err := inspect(root, ".", plan, pins); err != nil {
-		return nil, nil, err
+	for _, b := range plan {
+		f, err := pinPath(root, b.path)
+		if err != nil {
+			return nil, nil, err
+		}
+		if err := inspect(f, b.path, plan, pins); err != nil {
+			return nil, nil, err
+		}
+		if b.path == "." {
+			break // inspecting the scratch root already pinned every nested mount
+		}
 	}
 	for i, b := range plan {
 		f := pins[b.path]
@@ -128,6 +149,22 @@ func mounts(project string, activity Activity) (args []string, files []*os.File,
 // Linux O_PATH on amd64 and arm64. Inspect metadata without opening the
 // contents of a file, FIFO, device or socket.
 const pathOnly = 0x200000
+
+// Each openat handles one component so O_NOFOLLOW also covers ancestors.
+func pinPath(root *os.File, path string) (*os.File, error) {
+	f := root
+	for part := range strings.SplitSeq(path, "/") {
+		next, err := openChild(f, part, pathOnly)
+		if f != root {
+			f.Close()
+		}
+		if err != nil {
+			return nil, err
+		}
+		f = next
+	}
+	return f, nil
+}
 
 func openChild(parent *os.File, name string, flags int) (*os.File, error) {
 	fd, err := syscall.Openat(int(parent.Fd()), name, flags|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)

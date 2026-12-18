@@ -24,24 +24,25 @@ var matrix = []struct {
 }{
 	{"case-brief.md", "brief", nil},
 	{"evidence/sample", "evidence", nil},
-	{"03_venv/case/bin/fixture", "tool", nil},
-	{"04_case/progress.md", "progress", nil},
-	{"04_case/REPORT_DONE", "protected", nil},
-	{"04_case/unlisted", "", nil},
-	{"04_case/log.md", "log", []Activity{Analysis}},
-	{"04_case/findings.md", "findings", []Activity{Analysis, Probe}},
-	{"04_case/review.md", "review", []Activity{Review}},
-	{"04_case/exports/prior.txt", "prior", []Activity{Analysis, Synthetic}},
-	{"04_case/exports/synthetic.txt", "", []Activity{Analysis, Synthetic}},
-	{"05_report/index.md", "report", []Activity{Draft, Fix}},
-	{"05_report/part.md", "", []Activity{Draft, Fix}},
-	{"05_report/cited-files.sha256", "manifest", nil},
+	{"venv/case/bin/fixture", "tool", nil},
+	{"case/progress.md", "progress", nil},
+	{"case/REPORT_DONE", "protected", nil},
+	{"case/unlisted", "", nil},
+	{"case/log.md", "log", []Activity{Analysis}},
+	{"case/findings.md", "findings", []Activity{Analysis, Probe}},
+	{"case/review.md", "review", []Activity{Review}},
+	{"case/exports/prior.txt", "prior", []Activity{Analysis, Synthetic}},
+	{"case/exports/synthetic.txt", "", []Activity{Analysis, Synthetic}},
+	{"report/index.md", "report", []Activity{Draft, Fix}},
+	{"report/part.md", "", []Activity{Draft, Fix}},
+	{"report/cited-files.sha256", "manifest", nil},
 }
 
 type matrixTask struct {
-	Activity   Activity
-	HostSocket string
-	HostTCP    string
+	Activity    Activity
+	ProjectMode bool
+	HostSocket  string
+	HostTCP     string
 }
 
 func TestActivityMatrix(t *testing.T) {
@@ -66,9 +67,21 @@ func TestActivityMatrix(t *testing.T) {
 	}
 	defer host.Close()
 
-	for _, activity := range []Activity{Analysis, Probe, Draft, Fix, Review, Validate, Finalize, Synthetic} {
-		t.Run(string(activity), func(t *testing.T) {
+	run := func(activity Activity, projectMode bool) {
+		name := string(activity)
+		if projectMode {
+			name = "project/" + name
+		}
+		t.Run(name, func(t *testing.T) {
 			project := t.TempDir()
+			if projectMode {
+				if err := os.Mkdir(filepath.Join(project, ".khadga"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(project, ".khadga/run.json"), []byte("private"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for _, target := range matrix {
 				path := filepath.Join(project, target.path)
 				if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
@@ -80,7 +93,7 @@ func TestActivityMatrix(t *testing.T) {
 					}
 				}
 			}
-			task, err := json.Marshal(matrixTask{activity, socket, host.Addr().String()})
+			task, err := json.Marshal(matrixTask{activity, projectMode, socket, host.Addr().String()})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -88,7 +101,7 @@ func TestActivityMatrix(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 			defer cancel()
 			err = Run(ctx, Config{
-				Project: project, Activity: activity, Binary: binary,
+				Project: project, Activity: activity, Binary: binary, ProjectMode: projectMode,
 				Args:  []string{"-test.run=^TestMatrixWorker$", "--", "matrix-worker"},
 				Stdin: bytes.NewReader(task), Stdout: &stdout, Stderr: &stderr,
 			})
@@ -104,6 +117,12 @@ func TestActivityMatrix(t *testing.T) {
 				matrixContents(t, filepath.Join(project, target.path), want)
 			}
 		})
+	}
+	for _, a := range []Activity{Analysis, Probe, Draft, Fix, Review, Validate, Finalize, Synthetic} {
+		run(a, false)
+	}
+	for _, a := range []Activity{Validate, Probe, Review} {
+		run(a, true)
 	}
 }
 
@@ -160,6 +179,10 @@ func TestMatrixWorker(t *testing.T) {
 	}
 	for _, target := range matrix {
 		path, want := target.path, target.initial
+		writable := slices.Contains(target.writable, a)
+		if task.ProjectMode && !writable && !(path == "evidence/sample" && a != Review) {
+			want = ""
+		}
 		matrixContents(t, path, want)
 		check := func(tool string, allowed bool, err error) {
 			if (err == nil) != allowed {
@@ -170,7 +193,6 @@ func TestMatrixWorker(t *testing.T) {
 			}
 			matrixContents(t, path, want)
 		}
-		writable := slices.Contains(target.writable, a)
 		// The synthetic file tool permits only one new export. The
 		// underlying writable directory still permits shell writes.
 		check("write", writable && (a != Synthetic || want == ""), Write(a, path, "write"))
@@ -181,7 +203,7 @@ func TestMatrixWorker(t *testing.T) {
 	switch a {
 	case Analysis:
 		// Swap an allowed file for a symlink after the mount checks.
-		const pivot = "04_case/exports/pivot"
+		const pivot = "case/exports/pivot"
 		if err := Write(a, pivot, "original"); err != nil {
 			t.Fatal(err)
 		}
@@ -201,7 +223,7 @@ func TestMatrixWorker(t *testing.T) {
 		}
 	case Draft, Fix:
 		// Replacing a protected name must fail even with a writable parent.
-		if err := os.Rename("05_report/part.md", "05_report/cited-files.sha256"); err == nil {
+		if err := os.Rename("report/part.md", "report/cited-files.sha256"); err == nil {
 			t.Fatal("replaced citation manifest")
 		}
 	}

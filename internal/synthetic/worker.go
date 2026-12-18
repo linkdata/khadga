@@ -90,7 +90,7 @@ func Worker(ctx context.Context) error {
 		return err
 	}
 	if t.Activity == sandbox.Validate {
-		base, err := os.Open("04_case")
+		base, err := os.Open("case")
 		if err != nil {
 			return err
 		}

@@ -57,10 +57,11 @@ metrics.json
 monitor.txt
 *.log
 case-brief.md
+.khadga/
 evidence/
-03_venv/
-04_case/
-05_report/
+venv/
+case/
+report/
 .sync/
 SOURCES.*
 

@@ -16,6 +16,7 @@ import (
 
 type Config struct {
 	Binary, Project, Socket string
+	ProjectMode             bool
 	Activity                Activity
 	Args                    []string
 	Stdin                   io.Reader
@@ -32,7 +33,7 @@ func Run(ctx context.Context, cfg Config) error {
 	if cfg.Socket != "" && (cfg.Activity == Validate || cfg.Activity == Finalize) {
 		return errors.New("independent checks cannot have a model relay")
 	}
-	plan, files, err := mounts(cfg.Project, cfg.Activity)
+	plan, files, err := cfg.mounts()
 	if err != nil {
 		return err
 	}

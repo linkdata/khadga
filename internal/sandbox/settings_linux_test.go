@@ -55,7 +55,7 @@ func TestHostSettings(t *testing.T) {
 	if err := os.WriteFile(host, []byte(settings), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(project, "04_case/exports"), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Join(project, "case/exports"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(project, "case-brief.md"), []byte(brief), 0600); err != nil {

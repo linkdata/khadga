@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ type Metrics struct {
 type run struct {
 	log             *transcript
 	root            *os.File
+	projectDir      *os.File
 	project, binary string
 	model           modelTask
 	socket          string
@@ -60,25 +62,38 @@ type Options struct {
 // Run keeps the authoritative record and log outside the worker mount.
 // Only an explicit resume may reuse an existing project.
 func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Options) (Metrics, error) {
-	s := run{record: record{
-		Version:      1,
-		CaseDeadline: time.Now().UTC().Add(limits.Case),
-		Metrics:      Metrics{Outcome: "INCOMPLETE", Probe: len(opt.Exports) > 0, Gateway: opt.Token != "", Chat: opt.Chat},
-	}}
-	if s.Probe && cfg.Limits.Turns < probeCalls+1 {
+	var s run
+	if (opt.Chat && opt.Token == "") || (guest != "" && len(opt.Exports) > 0) || (guest == "" && len(opt.Exports) == 0) != opt.Resume {
+		return Metrics{Outcome: "INCOMPLETE"}, errors.New("invalid assessment options")
+	}
+	return s.execute(ctx, root, guest, cfg, opt)
+}
+
+func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Settings, opt Options) (Metrics, error) {
+	s.Version = 1
+	s.CaseDeadline = time.Now().UTC().Add(limits.Case)
+	s.Metrics = Metrics{Outcome: "INCOMPLETE", Probe: s.projectDir != nil || len(opt.Exports) > 0, Gateway: opt.Token != "", Chat: opt.Chat}
+	if s.projectDir == nil && s.Probe && cfg.Limits.Turns < probeCalls+1 {
 		return s.Metrics, errors.New("the export probe requires at least four model turns")
 	}
-	if (opt.Chat && opt.Token == "") || (guest != "" && len(opt.Exports) > 0) || (guest == "" && len(opt.Exports) == 0) != opt.Resume {
-		return s.Metrics, errors.New("invalid assessment options")
-	}
-	root, err := filepath.Abs(root)
+	var err error
+	root, err = filepath.Abs(root)
 	if err != nil {
 		return s.Metrics, err
 	}
-	s.project = filepath.Join(root, "project")
+	if s.projectDir == nil {
+		s.project = filepath.Join(root, "project")
+	}
 	s.binary, err = os.Executable()
 	if err != nil {
 		return s.Metrics, err
+	}
+	start := time.Now()
+	freshProject := s.projectDir != nil && !opt.Resume
+	if freshProject {
+		if err := s.initProject(ctx, cfg.Limits.Turns); err != nil {
+			return s.Metrics, err
+		}
 	}
 	s.root, err = fixtureDir(root)
 	if err != nil {
@@ -99,7 +114,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
 	}
-	if s.Date == "" && s.Outcome != probePassed {
+	if s.Date == "" && s.Outcome != probePassed && s.Outcome != inventoried {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithDeadline(ctx, s.CaseDeadline)
 		defer cancel()
@@ -116,7 +131,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		if s.Stopped {
 			return s.Metrics, errors.Join(errors.New("assessment stopped"), s.withdraw())
 		}
-		if s.Date == "" && s.Outcome != probePassed {
+		if s.Date == "" && s.Outcome != probePassed && s.Outcome != inventoried {
 			deadline := s.CaseDeadline
 			if !s.FinalDeadline.IsZero() {
 				deadline = s.FinalDeadline
@@ -127,12 +142,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 				return s.Metrics, context.DeadlineExceeded
 			}
 		}
-		if s.Outcome == "INCOMPLETE" {
-			if err := s.save(entry{Role: "interruption", Content: "Resuming interrupted assessment"}); err != nil {
-				return s.Metrics, err
-			}
-		}
-	} else {
+	} else if s.projectDir == nil {
 		if err := os.Mkdir(s.project, 0700); err != nil {
 			return s.Metrics, err
 		}
@@ -145,20 +155,23 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 			return s.Metrics, err
 		}
 	}
-	start := time.Now()
-	initial, err := s.launch(ctx, task{Activity: sandbox.Validate, Probe: s.Probe})
-	if err != nil {
-		if opt.Resume && ctx.Err() == nil {
-			err = s.stop(err)
+	if !freshProject {
+		start = time.Now()
+		initial, err := s.launch(ctx, task{Activity: sandbox.Validate, Probe: s.Probe})
+		if err != nil {
+			if opt.Resume && s.projectDir == nil && ctx.Err() == nil {
+				err = s.stop(err)
+			}
+			return s.Metrics, err
 		}
-		return s.Metrics, err
-	}
-	if (opt.Resume || s.Probe) && *initial.Inventory != s.Inventory {
-		err = errors.New("input inventory changed")
-		if opt.Resume {
-			err = s.stop(err)
+		if (opt.Resume || s.Probe) && !reflect.DeepEqual(*initial.Inventory, s.Inventory) {
+			err = errors.New("input inventory changed")
+			if opt.Resume && s.projectDir == nil {
+				err = s.stop(err)
+			}
+			return s.Metrics, err
 		}
-		return s.Metrics, err
+		s.Inventory = *initial.Inventory
 	}
 	if !opt.Resume {
 		s.log, err = openTranscript(root, opt.Monitor)
@@ -166,7 +179,9 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 			return s.Metrics, err
 		}
 		defer s.log.close()
-		s.Inventory = *initial.Inventory
+		if freshProject && s.Inventory.InventoryOnly != "" {
+			s.Outcome = inventoried
+		}
 		if !s.Probe {
 			s.MemoryBytes, s.DiskBytes = s.Inventory.MemoryBytes, diskBytes
 		}
@@ -175,15 +190,27 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 			return s.Metrics, err
 		}
 	}
+	if s.Date == "" {
+		if err := s.reconcile(); err != nil {
+			if s.projectDir == nil {
+				err = s.stop(err)
+			}
+			return s.Metrics, err
+		}
+	}
+	if opt.Resume && s.Outcome == "INCOMPLETE" {
+		if err := s.save(entry{Role: "interruption", Content: "Resuming interrupted assessment"}); err != nil {
+			return s.Metrics, err
+		}
+	}
 	if s.Date != "" {
 		err = s.publish(ctx)
 		return s.Metrics, err
 	}
-	if err := s.reconcile(); err != nil {
-		err = s.stop(err)
-		return s.Metrics, err
+	if s.Outcome == inventoried && opt.Monitor != nil {
+		fmt.Fprintf(opt.Monitor, "Evidence inventoried only (%s). No model requests made. See %s.\n", s.Inventory.InventoryOnly, inventoryPath)
 	}
-	if s.Outcome == probePassed {
+	if s.Outcome == probePassed || s.Outcome == inventoried {
 		return s.Metrics, nil
 	}
 	if s.Probe || len(s.Sessions) < 6 || !s.Sessions[5].Done {
@@ -284,7 +311,10 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 			return "", err
 		}
 		if rejected, ok := errors.AsType[*rejectedFinding](err); ok {
-			if changed := s.reconcile(); changed != nil {
+			if changed := s.checkSubmission(child); changed != nil {
+				if child.Err() != nil {
+					return "", child.Err()
+				}
 				return "", s.stop(changed, rejected.events...)
 			}
 			c.ID, c.Content, c.Outcome, c.Done = rejected.id, rejected.content, "rejected", true
@@ -322,7 +352,10 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	if p.Failure != "" {
 		return "", s.stop(fmt.Errorf("%s: %s", phase, p.Failure), events...)
 	}
-	if err := s.reconcile(); err != nil {
+	if err := s.checkSubmission(child); err != nil {
+		if child.Err() != nil {
+			return "", child.Err()
+		}
 		return "", s.stop(err, events...)
 	}
 	if s.Probe && a == sandbox.Review {
@@ -436,7 +469,7 @@ func (s *run) finalize(ctx context.Context, approved string) error {
 		return s.stop(err)
 	}
 	got, err := read(s.project, manifestPath)
-	if err != nil || got != approved || *checked.Inventory != s.Inventory {
+	if err != nil || got != approved || !reflect.DeepEqual(*checked.Inventory, s.Inventory) {
 		return s.stop(errors.New("reviewed inventory changed"))
 	}
 	if err := verify(s.project, s.Inventory); err != nil {
@@ -463,7 +496,7 @@ func (s *run) publish(ctx context.Context) error {
 		return s.stop(err)
 	}
 	line := s.Date + "\tCOMPLETE\tInconclusive\n"
-	dir, err := fixtureDir(filepath.Join(s.project, "04_case"))
+	dir, err := fixtureDir(filepath.Join(s.project, "case"))
 	if err != nil {
 		return err
 	}
@@ -480,7 +513,10 @@ func (s *run) publish(ctx context.Context) error {
 }
 
 func (s *run) withdraw() error {
-	dir, err := fixtureDir(filepath.Join(s.project, "04_case"))
+	if s.projectDir != nil {
+		return nil
+	}
+	dir, err := fixtureDir(filepath.Join(s.project, "case"))
 	if err != nil {
 		return err
 	}

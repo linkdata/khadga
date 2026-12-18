@@ -89,7 +89,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 	resume := func(root string) (Metrics, error) { return Run(t.Context(), root, "", cfg, Options{Resume: true}) }
 	t.Run("sandbox failure before model access", func(t *testing.T) {
 		root := privateRoot(t)
-		link := filepath.Join(root, "project", "05_report", "unexpected")
+		link := filepath.Join(root, "project", "report", "unexpected")
 		monitor := monitorFunc(func(line []byte) (int, error) {
 			if bytes.Contains(line, []byte(`"user"`)) {
 				return len(line), os.Symlink("missing", link)
@@ -298,7 +298,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatal("replayed sessions or logged a clean resume as interrupted")
 		}
 	})
-	for _, file := range []string{reportPath, reviewPath, manifestPath, coveragePath, "case-brief.md", "evidence/mem.raw", "05_report/extra"} {
+	for _, file := range []string{reportPath, reviewPath, manifestPath, coveragePath, "case-brief.md", "evidence/mem.raw", "report/extra"} {
 		t.Run(file, func(t *testing.T) {
 			root := start(t, "")
 			path := filepath.Join(root, "project", file)

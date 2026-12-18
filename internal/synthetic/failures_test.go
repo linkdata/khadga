@@ -49,7 +49,7 @@ func TestFailedTurns(t *testing.T) {
 					t.Fatalf("attempts took %v, want two 10-minute timeouts", elapsed)
 				}
 				missing(t, project, outputPath)
-				missing(t, project, "04_case/REPORT_DONE")
+				missing(t, project, "case/REPORT_DONE")
 				contents(t, project, progressPath, got.Progress+"\n")
 			})
 		})

@@ -20,17 +20,18 @@ import (
 )
 
 const (
-	coveragePath = "04_case/exports/coverage.txt"
-	reportPath   = "05_report/assessment.md"
-	reviewPath   = "04_case/review.md"
-	manifestPath = "05_report/cited-files.sha256"
-	marker       = "04_case/" + release.Marker
+	coveragePath = "case/exports/coverage.txt"
+	reportPath   = "report/assessment.md"
+	reviewPath   = "case/review.md"
+	manifestPath = "report/cited-files.sha256"
+	marker       = "case/" + release.Marker
 )
 
 type task struct {
-	Activity sandbox.Activity `json:"activity"`
-	Probe    bool             `json:"probe,omitzero"`
-	Model    *modelTask       `json:"model,omitempty"`
+	ProjectMode bool             `json:"project_mode,omitzero"`
+	Activity    sandbox.Activity `json:"activity"`
+	Probe       bool             `json:"probe,omitzero"`
+	Model       *modelTask       `json:"model,omitempty"`
 }
 
 // Only the selected observations and the inner relay are visible here.
@@ -110,7 +111,9 @@ func Worker(ctx context.Context) error {
 	switch t.Activity {
 	case sandbox.Validate, sandbox.Finalize:
 		inspectInputs := inspect
-		if t.Probe {
+		if t.ProjectMode {
+			inspectInputs = inspectProject
+		} else if t.Probe {
 			inspectInputs = inspectProbe
 		}
 		inv, err := inspectInputs(sandbox.Project)
@@ -127,7 +130,7 @@ func Worker(ctx context.Context) error {
 		if destination(t.Activity) == "" || t.Model == nil || t.Model.ID == "" || t.Model.FirstOutput <= 0 || t.Model.Turns < 1 {
 			return errors.New("invalid model task")
 		}
-		if err := out.attempt(ctx, t.Activity, t.Model, in); err != nil {
+		if err := out.attempt(ctx, t.Activity, t.Model, in, t.ProjectMode); err != nil {
 			out.Failure = failure(err)
 		}
 	}
@@ -187,7 +190,7 @@ func (m *sessionModel) Turn(ctx context.Context, input, tools []jsontext.Value) 
 	return items, err
 }
 
-func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask, in *bufio.Reader) error {
+func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask, in *bufio.Reader, projectMode bool) error {
 	serve := sandbox.ServeRelay
 	if m.Chat {
 		serve = sandbox.ServeChatRelay
@@ -214,7 +217,11 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 		call := Tool{ID: c.ID, Name: c.Name, Turn: c.Turn, Offset: c.Offset}
 		if c.Name == "read" {
 			start := time.Now()
-			inv, err := inspectProbe(sandbox.Project)
+			inspectSources := inspectProbe
+			if projectMode {
+				inspectSources = inspectProject
+			}
+			inv, err := inspectSources(sandbox.Project)
 			if err != nil {
 				return "", err
 			}

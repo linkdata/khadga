@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/linkdata/khadga/internal/assessment"
@@ -24,8 +25,8 @@ func run(args []string) int {
 		}
 		return 0
 	}
-	if len(args) > 0 && args[0] == "assess" {
-		if err := assess(args[1:], os.Stdin); err != nil {
+	if len(args) == 0 || args[0] == "assess" || strings.HasPrefix(args[0], "-") {
+		if err := assess(args, os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "khadga:", err)
 			return 1
 		}
@@ -45,9 +46,9 @@ func run(args []string) int {
 	noCaseDeadline := flags.Bool("no-case-deadline", false, "disable only the 48-hour case deadline")
 	resume := flags.String("resume", "", "reconcile an existing synthetic run")
 	check := len(args) == 1 && args[0] == "check-settings"
-	if !check && (len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
+	if !check && (args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
 		(*resume != "" && (*keep || *omit))) {
-		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | "+assessUsage+" | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
+		fmt.Fprintln(os.Stderr, "usage: khadga "+assessUsage+" | check-settings | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
 		return 2
 	}
 	opt := synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline}

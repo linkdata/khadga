@@ -18,15 +18,16 @@ const brief = "Which guest activities do the two disk logs describe? What do the
 
 var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel log line", "/tmp/isftest-open.txt"}
 
-// Inventory is comparable so the supervisor can recheck every input after
-// a worker exits. Sources contains only the observations offered to the model.
+// Sources contains only the observations offered to the model.
 type Inventory struct {
-	Sources      string             `json:"sources"`
-	Exports      [maxExports]export `json:"exports,omitzero"`
-	DiskSHA256   string             `json:"disk_sha256"`
-	MemorySHA256 string             `json:"memory_sha256"`
-	SerialSHA256 string             `json:"serial_sha256"`
-	MemoryBytes  int64              `json:"memory_bytes"`
+	InventoryOnly string             `json:"inventory_only,omitempty"`
+	Files         []evidenceFile     `json:"files,omitempty"`
+	Sources       string             `json:"sources"`
+	Exports       [maxExports]export `json:"exports,omitzero"`
+	DiskSHA256    string             `json:"disk_sha256"`
+	MemorySHA256  string             `json:"memory_sha256"`
+	SerialSHA256  string             `json:"serial_sha256"`
+	MemoryBytes   int64              `json:"memory_bytes"`
 }
 
 func (inv Inventory) manifest() string {
@@ -98,7 +99,7 @@ func prepare(project, guest string) error {
 		return err
 	}
 	defer src.Close()
-	for _, name := range []string{"evidence", "04_case", "05_report"} {
+	for _, name := range []string{"evidence", "case", "report"} {
 		if err := syscall.Mkdirat(int(root.Fd()), name, 0700); err != nil {
 			return err
 		}
@@ -114,7 +115,7 @@ func prepare(project, guest string) error {
 	if err := localfile.Create(ev, "disk.img", diskImage()); err != nil {
 		return err
 	}
-	work, err := localfile.OpenAt(root, "04_case", syscall.O_DIRECTORY)
+	work, err := localfile.OpenAt(root, "case", syscall.O_DIRECTORY)
 	if err != nil {
 		return err
 	}
@@ -127,7 +128,7 @@ func prepare(project, guest string) error {
 			return err
 		}
 	}
-	report, err := localfile.OpenAt(root, "05_report", syscall.O_DIRECTORY)
+	report, err := localfile.OpenAt(root, "report", syscall.O_DIRECTORY)
 	if err != nil {
 		return err
 	}

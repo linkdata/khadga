@@ -201,7 +201,7 @@ func TestProbeRefusesUncitedWrite(t *testing.T) {
 	}
 	defer s.log.close()
 	var proposal result
-	if err := json.Unmarshal([]byte(`{"call_id":"third","stats":{},"output":[{"type":"function_call","call_id":"third","name":"write","arguments":"{\"path\":\"04_case/findings.md\",\"content\":\"unsupported\"}"}]}`), &proposal); err != nil {
+	if err := json.Unmarshal([]byte(`{"call_id":"third","stats":{},"output":[{"type":"function_call","call_id":"third","name":"write","arguments":"{\"path\":\"case/findings.md\",\"content\":\"unsupported\"}"}]}`), &proposal); err != nil {
 		t.Fatal(err)
 	}
 	if content, err := s.checkpoint(proposal); err == nil || content != "" || s.Sessions[0].ID != "" || len(s.Replay) != 2 {

@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	markerPath = "04_case/REPORT_DONE"
-	hashPath   = "05_report/cited-files.sha256"
-	reviewPath = "04_case/review.md"
+	markerPath = "case/REPORT_DONE"
+	hashPath   = "report/cited-files.sha256"
+	reviewPath = "case/review.md"
 )
 
 // The date crosses midnight in UTC. The verdict stays the same regardless
@@ -256,7 +256,7 @@ func TestFreshReviewRequired(t *testing.T) {
 }
 
 func TestRestartRevokesChangedRelease(t *testing.T) {
-	for _, path := range []string{"05_report/3-timeline-iocs.md", outputPath, hashPath, reviewPath, "checks"} {
+	for _, path := range []string{"report/3-timeline-iocs.md", outputPath, hashPath, reviewPath, "checks"} {
 		t.Run(path, func(t *testing.T) {
 			s := reportSession(t, true, pluginGap())
 			root := s.root.Name()

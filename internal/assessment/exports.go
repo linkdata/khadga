@@ -38,7 +38,7 @@ func prepareProbe(project string, paths []string) (Inventory, error) {
 		return Inventory{}, err
 	}
 	defer root.Close()
-	for _, name := range []string{"evidence", "04_case"} {
+	for _, name := range []string{"evidence", "case"} {
 		if err := syscall.Mkdirat(int(root.Fd()), name, 0700); err != nil {
 			return Inventory{}, err
 		}
@@ -53,7 +53,7 @@ func prepareProbe(project string, paths []string) (Inventory, error) {
 			return Inventory{}, err
 		}
 	}
-	work, err := localfile.OpenAt(root, "04_case", syscall.O_DIRECTORY)
+	work, err := localfile.OpenAt(root, "case", syscall.O_DIRECTORY)
 	if err != nil {
 		return Inventory{}, err
 	}
@@ -155,8 +155,13 @@ func (inv Inventory) observations() (string, error) {
 			fmt.Fprintf(&text, "S%d:%d %s\n", i+1, line, record)
 		}
 	}
-	if _, err := pages(text.String()); err != nil {
+	// Even a one-line project has a continuation after the source header.
+	observations := text.String()
+	if len(inv.Files) == 1 && strings.Count(observations, "\n") == 1 {
+		observations = "Source S1 contains one record.\n" + observations
+	}
+	if _, err := pages(observations); err != nil {
 		return "", err
 	}
-	return text.String(), nil
+	return observations, nil
 }

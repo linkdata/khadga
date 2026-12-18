@@ -53,7 +53,7 @@ func TestSandboxRelease(t *testing.T) {
 		if err != nil || !bytes.Contains(output.Bytes(), []byte("checked "+string(activity))) {
 			return fmt.Errorf("%s worker: %v\n%s", activity, err, output.Bytes())
 		}
-		missing(t, project, "04_case/REPORT_DONE")
+		missing(t, project, "case/REPORT_DONE")
 		checks = append(checks, activity)
 		return nil
 	}
@@ -66,7 +66,7 @@ func TestSandboxRelease(t *testing.T) {
 	if !slices.Equal(checks, []sandbox.Activity{sandbox.Review, sandbox.Finalize}) {
 		t.Fatalf("unexpected checks: %v", checks)
 	}
-	if _, err := os.Stat(filepath.Join(project, "04_case/REPORT_DONE")); err != nil || s.Release.Outcome != released {
+	if _, err := os.Stat(filepath.Join(project, "case/REPORT_DONE")); err != nil || s.Release.Outcome != released {
 		t.Fatalf("release %+v, marker: %v", s.Release, err)
 	}
 }
@@ -75,14 +75,14 @@ func checkReleaseFixture(t *testing.T, activity sandbox.Activity) {
 	if err := sandbox.SelfTest(activity, false); err != nil {
 		t.Fatal(err)
 	}
-	missing(t, ".", "04_case/REPORT_DONE")
+	missing(t, ".", "case/REPORT_DONE")
 	data, err := os.ReadFile(outputPath)
 	if err != nil || string(data) != expected {
 		t.Fatalf("citation %q: %v", data, err)
 	}
 	switch activity {
 	case sandbox.Review:
-		dir, err := os.Open("05_report")
+		dir, err := os.Open("report")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -91,14 +91,14 @@ func checkReleaseFixture(t *testing.T, activity sandbox.Activity) {
 		if err != nil || report.Verdict != "Undetermined" || len(report.Gaps) != 0 {
 			t.Fatalf("review %+v: %v", report, err)
 		}
-		if sandbox.Edit(activity, "05_report/index.md", "Undetermined", "Changed") == nil {
+		if sandbox.Edit(activity, "report/index.md", "Undetermined", "Changed") == nil {
 			t.Fatal("reviewer changed the report")
 		}
-		if err := sandbox.Write(activity, "04_case/review.md", "PASS\n"); err != nil {
+		if err := sandbox.Write(activity, "case/review.md", "PASS\n"); err != nil {
 			t.Fatal(err)
 		}
 	case sandbox.Finalize:
-		contents(t, ".", "05_report/cited-files.sha256", digest(data)+"  "+outputPath+"\n")
+		contents(t, ".", "report/cited-files.sha256", digest(data)+"  "+outputPath+"\n")
 	default:
 		t.Fatalf("unexpected activity %q", activity)
 	}

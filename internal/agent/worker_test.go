@@ -26,8 +26,8 @@ func (next scripted) Turn(context.Context, []jsontext.Value, []jsontext.Value) (
 }
 
 const (
-	path   = "04_case/exports/check.txt"
-	args   = `{"path":"04_case/exports/check.txt","content":"ok"}`
+	path   = "case/exports/check.txt"
+	args   = `{"path":"case/exports/check.txt","content":"ok"}`
 	answer = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}`
 )
 
@@ -46,7 +46,7 @@ func TestRejectWholeBatch(t *testing.T) {
 		"empty message":     jsontext.Value(`{"type":"message","role":"assistant"}`),
 		"duplicate ID":      call("one", args),
 		"blank ID":          call(" ", args),
-		"missing key":       call("two", `{"path":"04_case/exports/check.txt"}`),
+		"missing key":       call("two", `{"path":"case/exports/check.txt"}`),
 		"null content":      call("two", strings.Replace(args, `"ok"`, "null", 1)),
 		"bad type":          call("two", strings.Replace(args, `"ok"`, "42", 1)),
 		"extra key":         call("two", `{"mode":"append",`+args[1:]),
@@ -54,8 +54,8 @@ func TestRejectWholeBatch(t *testing.T) {
 		"duplicate key":     call("two", `{"p\u0061th":"other",`+args[1:]),
 		"truncated":         call("two", args[:len(args)-1]),
 		"trailing value":    call("two", args+" {}"),
-		"progress":          call("two", strings.Replace(args, path, "04_case/progress.md", 1)),
-		"traversal":         call("two", strings.Replace(args, path, "04_case/../"+path, 1)),
+		"progress":          call("two", strings.Replace(args, path, "case/progress.md", 1)),
+		"traversal":         call("two", strings.Replace(args, path, "case/../"+path, 1)),
 	} {
 		t.Run(name, func(t *testing.T) {
 			model := scripted(func() []jsontext.Value { return []jsontext.Value{call("one", args), bad} })
@@ -208,7 +208,7 @@ func TestDeadlineDuringThirdIdenticalCall(t *testing.T) {
 
 func TestNoProgress(t *testing.T) {
 	// Ignore differences in IDs, key order and JSON escapes.
-	const reordered = `{"content":"o\u006b","path":"04_case/exports/check.txt"}`
+	const reordered = `{"content":"o\u006b","path":"case/exports/check.txt"}`
 	changed := strings.Replace(args, "ok", "changed", 1)
 	for _, tc := range []struct {
 		name                   string

@@ -29,10 +29,10 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 ## Test one runbook item
 
 The stub fragments a Responses `write` call. After `response.completed` the
-worker validates the entire turn, creates `04_case/exports/synthetic.txt`
+worker validates the entire turn, creates `case/exports/synthetic.txt`
 once and returns the result with the original call ID. A separate read-only
 worker inspects the export. The supervisor checks the file and digest against
-the expected result before marking the item complete in `04_case/progress.md`.
+the expected result before marking the item complete in `case/progress.md`.
 With `-omit`, the stub claims success without writing. A fresh attempt gets
 the missing path. A second omission blocks the item.
 
@@ -53,7 +53,7 @@ It saves the write intent before opening the export and the result after
 close. Only an independent file check earns an accepted SHA-256 digest.
 
 On restart the supervisor checks the private record and live export inventory,
-then regenerates `project/04_case/progress.md`. A clean restart of accepted or
+then regenerates `project/case/progress.md`. A clean restart of accepted or
 blocked work makes no model requests. An interrupted attempt with no write
 intent and no export can use the remaining retry within the original deadline.
 An uncertain write leaves the run `PAUSED` for inspection, even if the file
@@ -76,7 +76,7 @@ The tests add read-only synthetic items to exercise the following rules.
 | An integrity or sandbox check fails | Stop immediately. |
 
 Restart checks the recorded items and export before continuing. Paused and
-stopped cases cannot release a report or keep `04_case/REPORT_DONE`.
+stopped cases cannot release a report or keep `case/REPORT_DONE`.
 The disk tests inject `ENOSPC` after writing a partial export. If saving
 the pause also fails, the CLI reports the error on stderr. The earlier
 write intent survives, so restart rejects the partial file and leaves
@@ -130,21 +130,27 @@ check stops the run. There is no unsandboxed fallback.
 
 Each worker gets a private home, temporary directories and loopback network.
 Only model sessions receive a relay socket. The default route forwards
-`POST /v1/responses` to a loopback stub. Only `assess -gateway` can select
+`POST /v1/responses` to a loopback stub. Only an explicit `-gateway` can select
 an upstream server. Each relay permits one fixed path. Separate pipes carry
 the task and bounded worker results. The supervisor owns the acceptance
 decision. A worker cannot mark an item complete.
 
-The project is mounted read-only with these exceptions. Changes go straight
-to the scratch project and can survive a failed attempt.
+Project mode never mounts the project root. The validation worker sees
+only read-only `evidence/`. The analysis worker also gets a writable
+`case/findings.md`. The reviewer gets only `case/review.md`, with the
+cited records in its prompt. The supervisor reads guidance, locks the
+project, owns `case/inventory.json` and keeps `.khadga/` out of every mount.
+
+Scratch exercises mount the scratch tree read-only with these exceptions.
+Writes go directly to the assigned paths and can survive a failed attempt.
 
 | Activity | Writable project paths |
 |---|---|
-| Synthetic | `04_case/exports/` |
-| Export check | `04_case/findings.md` |
-| Analysis | `04_case/log.md`, `04_case/findings.md`, `04_case/exports/` |
-| Draft or fix | `05_report/` except `cited-files.sha256` |
-| Independent review | `04_case/review.md` |
+| Synthetic | `case/exports/` |
+| Export check | `case/findings.md` |
+| Analysis | `case/log.md`, `case/findings.md`, `case/exports/` |
+| Draft or fix | `report/` except `cited-files.sha256` |
+| Independent review | `case/review.md` |
 | Validation or finalization | None |
 
 Individual file mounts must already exist. The launcher rejects symlinks,
@@ -154,7 +160,8 @@ project. The supervisor keeps `run.json` outside the mount.
 The model can write only the assigned file. Export analysis also offers
 `read` on one labelled stream built from the selected sources. Review
 receives only the rows and their supporting records. The supervisor binds
-each session to its prompt digest before the first request. The tests exercise both protocols with split
+each session to its prompt digest before the first request. The tests exercise
+both protocols with split
 arguments, reasoning replay, duplicate IDs and a disconnect after an accepted
 call. The supervisor checks each result and journals the full exchange before
 the next request. Restart rebuilds the same history without repeating calls.
@@ -172,7 +179,7 @@ The tests build a five-file report with one question, one finding and one
 cited export from `S.1`. The normal `synthetic` command runs the item alone.
 The separate `assess` command uses a shorter report for calibration.
 
-| Outcome | Required checks | `04_case/REPORT_DONE` |
+| Outcome | Required checks | `case/REPORT_DONE` |
 |---|---|---|
 | `COMPLETE` | All applicable checks pass | Present |
 | `COMPLETE_WITH_LIMITATIONS` | All mandatory checks pass and every blocked optional item is disclosed and independently reviewed | Present |
@@ -184,7 +191,7 @@ coverage remains mandatory. The fixture checks gap details in section 4.5
 against the private record and their impact in sections 1.3 and 1.4.
 
 Review covers the report, cited export and private check results. The
-supervisor regenerates `05_report/cited-files.sha256`, verifies it and
+supervisor regenerates `report/cited-files.sha256`, verifies it and
 records the decision in `run.json` before writing the marker. Its single
 line holds the UTC date, release outcome and forensic verdict separated
 by tabs. On restart, a valid decision can restore a missing marker. Changes

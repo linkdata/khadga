@@ -12,7 +12,7 @@ import (
 
 func writeReport(t *testing.T, project string, verdict string, gaps ...gap) {
 	t.Helper()
-	dir := filepath.Join(project, "05_report")
+	dir := filepath.Join(project, "report")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -34,7 +34,7 @@ func writeReport(t *testing.T, project string, verdict string, gaps ...gap) {
 	parts := map[string]string{
 		"index.md":             verdict + "\n",
 		"1-summary.md":         summary,
-		"2-details.md":         "The export contains one observation.\n",
+		"2-details.md":         "The case export contains one observation.\n",
 		"3-timeline-iocs.md":   "The observation preceded the review.\n",
 		"4-evidence-method.md": string(disclosures) + "\n",
 	}
@@ -52,7 +52,7 @@ func TestReadReport(t *testing.T) {
 		Conclusions: "activity", Confidence: "reduced", Uncertainty: "earlier events", Resolution: "retry",
 	}
 	writeReport(t, project, "Inconclusive", g)
-	dir, err := os.Open(filepath.Join(project, "05_report"))
+	dir, err := os.Open(filepath.Join(project, "report"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +76,8 @@ func TestReadReport(t *testing.T) {
 		{"1-summary.md", "One observation provides no baseline.", ""},
 		{"1-summary.md", "- plugin: reduced", ""},
 		{"1-summary.md", "- plugin: lookup (tool failed)", ""},
-		{"2-details.md", outputPath, "04_case/exports/../log.md"},
-		{"2-details.md", "one observation", "04_case/other.txt"},
+		{"2-details.md", outputPath, "case/exports/../log.md"},
+		{"2-details.md", "one observation", "case/other.txt"},
 		{"2-details.md", "one observation.", "one observation.\nSource: ../bogus"},
 		{"3-timeline-iocs.md", "## 3.1 Timeline of key events", ""},
 		{"4-evidence-method.md", "## 4.5", "## 4.6"},
@@ -105,7 +105,7 @@ func TestReadReport(t *testing.T) {
 func TestReportInventory(t *testing.T) {
 	project := t.TempDir()
 	writeReport(t, project, "Undetermined")
-	dir, err := os.Open(filepath.Join(project, "05_report"))
+	dir, err := os.Open(filepath.Join(project, "report"))
 	if err != nil {
 		t.Fatal(err)
 	}

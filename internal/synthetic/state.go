@@ -216,7 +216,7 @@ func (s *session) prepare(opt Options) error {
 		return err
 	}
 	defer project.Close()
-	s.base, err = openDir(project, "04_case", !opt.Resume)
+	s.base, err = openDir(project, "case", !opt.Resume)
 	if err != nil {
 		return err
 	}

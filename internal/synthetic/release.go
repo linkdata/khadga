@@ -51,9 +51,9 @@ func (s *session) reportDir(create bool) (*os.File, error) {
 		return nil, err
 	}
 	defer project.Close()
-	dir, err := openDir(project, "05_report", false)
+	dir, err := openDir(project, "report", false)
 	if create && errors.Is(err, os.ErrNotExist) {
-		return openDir(project, "05_report", true)
+		return openDir(project, "report", true)
 	}
 	return dir, err
 }

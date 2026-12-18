@@ -1,12 +1,7 @@
 # Khadga
 
-Khadga checks observations against small text exports from forensic tools.
-It runs on Linux. The default model is an offline stub.
-
-The planned workflow is one folder per investigation. Put evidence in
-`foobar/evidence/`, enter `foobar/` and run `khadga` to start or resume.
-Optional text files in the project root will give the model instructions
-and context. Today, bare `khadga` prints usage. Use the export check below.
+Khadga inventories evidence in place and checks cited observations from
+small text exports. It runs on Linux. The default model is an offline stub.
 
 ## Install
 
@@ -18,31 +13,38 @@ CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go install -buildvcs=false ./cmd/kha
 export PATH="$(go env GOPATH)/bin:$PATH"
 ```
 
-## Check text exports
+## Start or resume a project
 
-Select 1–8 regular UTF-8 files with 2–200 nonblank lines and at most
-8 KiB **in total**. Use LF line endings. Try this offline example.
+Use one private directory per investigation, outside the checkout.
+Put originals in `evidence/`. Optional `.md` and `.txt` files directly in
+the project root give the model instructions, questions and context.
+
+Try this offline example with generated records.
 
 ```sh
 practice=$(mktemp -d) && cd "$practice" || exit 1
-printf 'time=09:00 port=3051\ntime=09:05 port=3051\n' > service.txt
-printf 'time=09:02 path=/data/example\n' > access.txt
-khadga assess -export service.txt -export access.txt
+mkdir evidence
+printf 'time=09:00 port=3051\ntime=09:05 port=3051\n' > evidence/service.txt
+printf 'Check for repeated ports.\n' > brief.md
+khadga
 ```
 
-Khadga prints a private run directory and shows the chat as it works.
-Open `project/04_case/findings.md` there. Check each cited line against
-`project/evidence/S1.txt`, `S2.txt` and so on, in command-line order.
-**`PROBE_PASSED`** means each source has a supported literal observation
-and the review passed. The offline stub scripts the review. Assess the
-significance of the observations yourself.
+Run `khadga` again in the same directory to resume. Keep the evidence,
+brief and generated files unchanged. Watch the chat in the terminal or
+read `.khadga/chat.jsonl` later.
 
-Before using a [private model](docs/go-assessment.md#use-a-private-model),
-check that **every selected line** may be shared with it. Keep the run
-directory private.
+- **INVENTORIED** means Khadga recorded file sizes and SHA-256 digests in
+  `case/inventory.json`. Content analysis is pending.
+- **PROBE_PASSED** means each source has a verified literal observation.
+  Compare `case/findings.md` and `case/review.md` with the original lines.
+  The stub scripts a passing review. No final report is issued.
+- **INCOMPLETE** means a check failed or work was interrupted. Read the
+  diagnostic before restarting.
 
-After an interruption, use `khadga assess -resume DIR` with the printed
-directory and repeat any gateway flags.
+[Text coverage](docs/go-assessment.md#project-folders) currently accepts
+up to eight small files totalling 8 KiB. Before selecting a
+[private model](docs/go-assessment.md#use-a-private-model), make sure the
+guidance and all evidence records may be shared with it.
 
-[Practice assessment and chat logs](docs/go-assessment.md) · [Settings](docs/settings.md) ·
+[Assessment guide](docs/go-assessment.md) · [Settings](docs/settings.md) ·
 [Development and tests](docs/development.md) · [Software inventory](docs/go-sbom.md)

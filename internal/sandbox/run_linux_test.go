@@ -16,7 +16,7 @@ import (
 
 func TestCancelDetachedDescendant(t *testing.T) {
 	const filter = "-test.run=^TestCancelDetachedDescendant$"
-	const hold = "04_case/exports/hold"
+	const hold = "case/exports/hold"
 	switch os.Args[len(os.Args)-1] {
 	case "teardown-worker":
 		if err := SelfTest(Synthetic, false); err != nil {

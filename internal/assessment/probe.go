@@ -16,7 +16,7 @@ import (
 
 const (
 	sourcePath  = "observations"
-	findingPath = "04_case/findings.md"
+	findingPath = "case/findings.md"
 	probeCalls  = 3
 	probeTurns  = 5 // Two reads, a write, an answer and one spare request after interruption.
 	probePassed = "PROBE_PASSED"
@@ -90,7 +90,7 @@ func readPage(text string, turn, offset int) (string, error) {
 // A fresh correction shares the original deadline. Only validated rows and
 // their supporting records reach the independent reviewer.
 func (s *run) coverExports(ctx context.Context, item time.Duration) error {
-	prompt := probePrompt + "Inventory:\n" + s.Inventory.sourceList()
+	prompt := probePrompt + guidancePrompt(s.Guidance) + "Inventory:\n" + s.Inventory.sourceList()
 	finding, err := s.submit(ctx, item, sandbox.Probe, "coverage", prompt)
 	if err != nil {
 		return err
