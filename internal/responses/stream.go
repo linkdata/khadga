@@ -34,6 +34,7 @@ type streamEvent struct {
 		ID         string           `json:"id"`
 		Status     string           `json:"status"`
 		Output     []jsontext.Value `json:"output"`
+		Usage      jsontext.Value   `json:"usage"`
 		Error      *jsontext.Value  `json:"error"`
 		Incomplete *jsontext.Value  `json:"incomplete_details"`
 	} `json:"response"`
@@ -72,21 +73,42 @@ func (item streamItem) meaningful() bool {
 	return item.Encrypted != ""
 }
 
+type frames struct {
+	body   *io.LimitedReader
+	reader *bufio.Reader
+	stats  *Stats
+}
+
+func newFrames(r io.Reader, stats *Stats) frames {
+	body := &io.LimitedReader{R: r, N: limits.StreamBytes}
+	return frames{body: body, reader: bufio.NewReaderSize(body, limits.EventBytes), stats: stats}
+}
+
 // Count wire bytes, including comments and framing. Only a blank line
 // terminates an event, even when the last data line looks like complete JSON.
-func nextEvent(r *bufio.Reader) (streamEvent, error) {
-	var e streamEvent
+func (f frames) next() (string, []byte, error) {
+	stats := f.stats
 	var name string
 	var data []byte
 	size := 0
 	for {
-		line, err := r.ReadSlice('\n')
+		line, err := f.reader.ReadSlice('\n')
 		size += len(line)
+		if stats != nil {
+			stats.StreamBytes += len(line)
+			stats.MaxEventBytes = max(stats.MaxEventBytes, size)
+		}
 		if err == bufio.ErrBufferFull || size > limits.EventBytes {
-			return e, ErrEventLimit
+			return "", nil, ErrEventLimit
+		}
+		if err == io.EOF && f.body.N == 0 {
+			return "", nil, ErrStreamLimit
 		}
 		if err != nil {
-			return e, err
+			if stats != nil {
+				stats.Disconnect = disconnected(err)
+			}
+			return "", nil, err
 		}
 		line = bytes.TrimSuffix(line[:len(line)-1], []byte("\r"))
 		if len(line) == 0 {
@@ -94,16 +116,7 @@ func nextEvent(r *bufio.Reader) (streamEvent, error) {
 				size, name, data = 0, "", nil
 				continue
 			}
-			if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
-				return e, errors.New("[DONE] before response.completed")
-			}
-			if err := json.Unmarshal(data, &e); err != nil {
-				return e, fmt.Errorf("invalid SSE data: %w", err)
-			}
-			if e.Type == "" || (name != "" && name != "message" && name != e.Type) {
-				return e, errors.New("missing or inconsistent SSE event type")
-			}
-			return e, nil
+			return name, data, nil
 		}
 		key, value, _ := bytes.Cut(line, []byte(":"))
 		value = bytes.TrimPrefix(value, []byte(" "))
@@ -117,18 +130,36 @@ func nextEvent(r *bufio.Reader) (streamEvent, error) {
 	}
 }
 
+func (f frames) nextEvent() (streamEvent, error) {
+	var e streamEvent
+	name, data, err := f.next()
+	if err != nil {
+		return e, err
+	}
+	if bytes.Equal(bytes.TrimSpace(data), []byte("[DONE]")) {
+		return e, errors.New("[DONE] before response.completed")
+	}
+	if err := json.Unmarshal(data, &e); err != nil {
+		return e, fmt.Errorf("invalid SSE data: %w", err)
+	}
+	if e.Type == "" || (name != "" && name != "message" && name != e.Type) {
+		return e, errors.New("missing or inconsistent SSE event type")
+	}
+	return e, nil
+}
+
 // Keep deltas provisional. Only the complete response is eligible for
 // replay or dispatch, and it must agree with every streamed call.
 func readStream(r io.Reader, progress func()) ([]jsontext.Value, error) {
-	body := &io.LimitedReader{R: r, N: limits.StreamBytes}
-	reader := bufio.NewReaderSize(body, limits.EventBytes)
+	return readMeasuredStream(r, progress, nil)
+}
+
+func readMeasuredStream(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, error) {
+	stream := newFrames(r, stats)
 	items := make(map[int]*partialItem)
 	var responseID string
 	for {
-		e, err := nextEvent(reader)
-		if err == io.EOF && body.N == 0 {
-			return nil, ErrStreamLimit
-		}
+		e, err := stream.nextEvent()
 		if err != nil {
 			return nil, fmt.Errorf("stream ended before response.completed: %w", err)
 		}
@@ -152,6 +183,9 @@ func readStream(r io.Reader, progress func()) ([]jsontext.Value, error) {
 			}
 			if err := checkOutput(items, e.Response.Output); err != nil {
 				return nil, err
+			}
+			if stats != nil {
+				stats.completed(e.Response.Usage, e.Response.Output)
 			}
 			return e.Response.Output, nil
 		case "error", "response.error", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":

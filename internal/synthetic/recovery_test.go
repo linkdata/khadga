@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/agent"
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 func saved(t *testing.T, root string) record {
@@ -55,11 +56,11 @@ func TestInterruptedDirectWrite(t *testing.T) {
 		// Interrupt the real attempt after its intent is committed but
 		// before the file is closed or a tool result can be recorded.
 		interrupted := func(base *os.File, content string) (string, error) {
-			dir, err := openAt(base, "exports", syscall.O_DIRECTORY)
+			dir, err := localfile.OpenAt(base, "exports", syscall.O_DIRECTORY)
 			if err != nil {
 				t.Fatal(err)
 			}
-			f, err := openAt(dir, outputName, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+			f, err := localfile.OpenAt(dir, outputName, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
 			if err != nil {
 				t.Fatal(err)
 			}

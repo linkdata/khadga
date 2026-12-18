@@ -1,0 +1,223 @@
+package responses
+
+import (
+	"encoding/json/jsontext"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/iotest"
+
+	"github.com/linkdata/khadga/internal/limits"
+)
+
+const (
+	chatDone   = "data: [DONE]\n\n"
+	chatUsage  = `data: {"id":"r","choices":[],"usage":{"prompt_tokens":42,"completion_tokens":17,"completion_tokens_details":{"reasoning_tokens":8}}}` + "\n\n"
+	chatFinish = `data: {"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}` + "\n\n"
+	chatStop   = `data: {"id":"r","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}` + "\n\n"
+)
+
+func chatDelta(delta string) string {
+	return `data: {"id":"r","choices":[{"index":0,"delta":` + delta + `,"finish_reason":null}]}` + "\n\n"
+}
+
+func chatUsageChoice(delta string) string {
+	return strings.Replace(chatUsage, "[]", `[{"index":0,"delta":`+delta+`,"finish_reason":null}]`, 1)
+}
+
+func checkChatJSON(t *testing.T, data jsontext.Value, expected string) {
+	t.Helper()
+	got, want := data.Clone(), jsontext.Value(expected)
+	if got.Canonicalize() != nil || want.Canonicalize() != nil || string(got) != string(want) {
+		t.Errorf("got %s, want %s", data, expected)
+	}
+}
+
+func TestChatToolReplay(t *testing.T) {
+	const (
+		user   = `{"role":"user","content":"Write x."}`
+		tool   = `"name":"write","strict":true,"parameters":{"type":"object"}`
+		args   = `"{\"path\":\"a\",\"content\":\"x\"}"`
+		call   = `{"type":"function_call","call_id":"c","name":"write","arguments":` + args + `,"chat_text":"Writing","reasoning_content":"<think>plan"}`
+		replay = user + `,{"role":"assistant","content":"Writing","reasoning_content":"<think>plan","tool_calls":[{"id":"c","type":"function","function":{"name":"write","arguments":` + args + `}}]},{"role":"tool","tool_call_id":"c","content":"written"}`
+		answer = `{"type":"message","role":"assistant","content":[{"type":"output_text","text":"<think>x</think>Done."}]}`
+	)
+	first := ": keepalive\r\n\r\nevent: message\r\n" + chatDelta(`{"role":"assistant","content":null}`) +
+		chatDelta(`{"reasoning_content":"<think>"}`) + chatDelta(`{"reasoning_content":"plan"}`) +
+		chatDelta(`{"content":"Writing"}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"write","arguments":"{\"path\":\"a\","}}]}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"function":{"arguments":"\"content\":\"x\"}"}}]}`) +
+		chatFinish + chatUsageChoice("{}") + chatDone
+	second := chatDelta(`{"content":"<thi"}`) + chatDelta(`{"content":"nk>x</think>Done."}`) +
+		chatStop + strings.Replace(chatUsage, "42", "73", 1) + chatDone
+	var requests atomic.Int32
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.RequestURI != "/v1/chat/completions" || r.Header.Get("Authorization") != "" ||
+			r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Accept") != "text/event-stream" {
+			t.Error("unexpected chat request")
+		}
+		messages, wire := user, first
+		if requests.Add(1) == 2 {
+			messages, wire = replay, second
+		}
+		data, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		checkChatJSON(t, data, `{"model":"stub","messages":[`+messages+`],"tools":[{"type":"function","function":{`+tool+`}}],"stream":true,"store":false,"stream_options":{"include_usage":true}}`)
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, wire)
+	}))
+	client := Chat{New(server.URL, "stub", server.Client().Transport)}
+	var stats []Stats
+	if err := client.Measure(4096, func(s Stats) { stats = append(stats, s) }); err != nil {
+		t.Fatal(err)
+	}
+	input := []jsontext.Value{jsontext.Value(user)}
+	tools := []jsontext.Value{jsontext.Value(`{"type":"function",` + tool + `}`)}
+	for turn, want := range []string{call, answer} {
+		output, err := client.Turn(t.Context(), input, tools)
+		if err != nil || len(output) != 1 {
+			t.Fatalf("turn %d: %s, %v", turn, output, err)
+		}
+		checkChatJSON(t, output[0], want)
+		if turn == 0 {
+			input = append(input, output[0], jsontext.Value(`{"type":"function_call_output","call_id":"c","output":"written"}`))
+		}
+	}
+	if requests.Load() != 2 || len(stats) != 2 {
+		t.Fatalf("got %d requests and %d summaries", requests.Load(), len(stats))
+	}
+	for i, want := range []struct {
+		wire                   string
+		input, reasoning, tags int
+	}{{first, 42, 1, 0}, {second, 73, 0, 2}} {
+		s := stats[i]
+		if s.StreamBytes != len(want.wire) || s.RequestBytes == 0 || s.Disconnect ||
+			s.InputTokens != want.input || s.OutputTokens != 17 || s.ReasoningTokens != 8 ||
+			s.ReasoningItems != want.reasoning || s.ThinkTags != want.tags {
+			t.Fatalf("turn %d: %+v", i, s)
+		}
+	}
+}
+
+func TestReadChatLimits(t *testing.T) {
+	// A finished answer still requires its complete terminator inside the budget.
+	final := chatDelta(`{"content":"ok"}`) + chatStop + chatDone
+	comment := ":" + strings.Repeat("x", limits.EventBytes-3) + "\n\n"
+	prefix := strings.Repeat(comment, limits.StreamBytes/limits.EventBytes-1)
+	for _, over := range []int{0, 1} {
+		pad := comment[:limits.EventBytes-len(final)+over-2] + "\n\n"
+		var stats Stats
+		got, err := readChat(io.MultiReader(strings.NewReader(prefix), strings.NewReader(pad+final)), func() {}, &stats)
+		if stats.Disconnect || stats.StreamBytes != limits.StreamBytes ||
+			(over == 0 && (err != nil || len(got) != 1)) ||
+			(over == 1 && (!errors.Is(err, ErrStreamLimit) || got != nil)) {
+			t.Fatalf("offset %d: got %s, %v, stats %+v", over, got, err, stats)
+		}
+	}
+	if got, err := readChat(strings.NewReader(":"+comment+final), func() {}, nil); got != nil || !errors.Is(err, ErrEventLimit) {
+		t.Fatalf("oversized event: got %s, %v", got, err)
+	}
+}
+
+func TestReadChatProgress(t *testing.T) {
+	// Role metadata, keepalives and empty deltas cannot mask stalls. Tool
+	// identity and reasoning are useful progress even before argument text.
+	wire := ": ping\n\n" + chatDelta(`{"role":"assistant"}`) + chatDelta(`{"content":""}`) +
+		chatDelta(`{"reasoning_content":"plan"}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"type":"function","id":"c","function":{"name":"write"}}]}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}`) +
+		chatFinish + chatDone
+	updates := 0
+	got, err := readChat(iotest.OneByteReader(strings.NewReader(wire)), func() { updates++ }, nil)
+	if err != nil || len(got) != 1 || updates != 5 {
+		t.Fatalf("got %s, %v, %d progress updates", got, err, updates)
+	}
+}
+
+func TestChatRejectsInvalidReplay(t *testing.T) {
+	client := Chat{New("http://stub.invalid", "stub", transportFailure{io.EOF})}
+	user := jsontext.Value(`{"role":"user","content":"Write x."}`)
+	call := jsontext.Value(streamCall)
+	tool := jsontext.Value(`{"type":"function","name":"write"}`)
+	for _, tc := range []struct {
+		name         string
+		input, tools []jsontext.Value
+	}{
+		{"missing tool", []jsontext.Value{user}, nil},
+		{"duplicate tool", []jsontext.Value{user}, []jsontext.Value{tool, tool}},
+		{"wrong tool type", []jsontext.Value{user}, []jsontext.Value{jsontext.Value(`{"type":"other"}`)}},
+		{"missing tool result", []jsontext.Value{user, call}, []jsontext.Value{tool}},
+		{"repeated call", []jsontext.Value{user, call, call}, []jsontext.Value{tool}},
+		{"unrelated result", []jsontext.Value{user, call, jsontext.Value(`{"type":"function_call_output","call_id":"c2","output":"written"}`)}, []jsontext.Value{tool}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := client.Turn(t.Context(), tc.input, tc.tools)
+			if got != nil || err == nil || errors.Is(err, ErrUnavailable) {
+				t.Fatalf("got %s, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestReadChatRejectsInvalidTurn(t *testing.T) {
+	const part = `{"index":0,"id":"c","type":"function","function":{"name":"write","arguments":"{}"}}`
+	call := chatDelta(`{"tool_calls":[` + part + `]}`)
+	text := chatDelta(`{"content":"ok"}`)
+	final := call + chatFinish + chatDone
+	for name, wire := range map[string]string{
+		"bare done":            chatDone,
+		"missing done":         call + chatFinish,
+		"partial done":         strings.TrimSuffix(final, "\n"),
+		"missing finish":       call + chatDone,
+		"wrong finish":         call + chatStop + chatDone,
+		"missing call":         text + chatFinish + chatDone,
+		"no answer":            chatDelta(`{"reasoning_content":"plan"}`) + chatStop + chatDone,
+		"truncated generation": call + strings.Replace(chatFinish, "tool_calls", "length", 1) + chatDone,
+		"invalid event":        "event: error\n" + final,
+		"invalid JSON":         "data: {\n\n" + final,
+		"error payload":        strings.Replace(final, `"id":"r"`, `"id":"r","error":{"message":"private"}`, 1),
+		"duplicate key":        strings.Replace(final, `"id":"c"`, `"id":"c","id":"c"`, 1),
+		"duplicate choice":     strings.Replace(final, `"choices":[`, `"choices":[{"index":0,"delta":{}},`, 1),
+		"duplicate call":       strings.Replace(final, part, part+","+part, 1),
+		"duplicate finish":     call + chatFinish + chatFinish + chatDone,
+		"duplicate usage":      call + chatFinish + chatUsage + chatUsage + chatDone,
+		"usage with text":      call + chatFinish + chatUsageChoice(`{"content":"more"}`) + chatDone,
+		"usage with reasoning": call + chatFinish + chatUsageChoice(`{"reasoning_content":"more"}`) + chatDone,
+		"usage with args":      call + chatFinish + chatUsageChoice(`{"tool_calls":[{"index":0,"function":{"arguments":"more"}}]}`) + chatDone,
+		"usage with finish":    call + chatFinish + strings.Replace(chatUsageChoice("{}"), "null", `"tool_calls"`, 1) + chatDone,
+		"usage wrong index":    call + chatFinish + strings.Replace(chatUsageChoice("{}"), `"index":0`, `"index":1`, 1) + chatDone,
+		"late delta":           call + chatFinish + text + chatDone,
+		"early usage":          chatUsage + final,
+		"missing id":           strings.Replace(final, `"id":"r",`, "", 1),
+		"changed id":           call + strings.Replace(chatFinish, `"r"`, `"s"`, 1) + chatDone,
+		"missing choice index": strings.Replace(final, `"index":0,`, "", 1),
+		"wrong choice index":   strings.Replace(final, `"index":0`, `"index":1`, 1),
+		"wrong role":           chatDelta(`{"role":"user"}`) + final,
+		"refusal":              chatDelta(`{"refusal":"no"}`) + final,
+		"legacy call":          chatDelta(`{"function_call":{}}`) + final,
+		"missing tool index":   strings.Replace(final, `"index":0,"id":"c"`, `"id":"c"`, 1),
+		"wrong tool index":     strings.Replace(final, `"index":0,"id":"c"`, `"index":1,"id":"c"`, 1),
+		"missing call id":      strings.Replace(final, `"id":"c",`, "", 1),
+		"missing name":         strings.Replace(final, `"name":"write",`, "", 1),
+		"missing args":         strings.Replace(final, `"arguments":"{}"`, `"arguments":""`, 1),
+		"wrong type":           strings.Replace(final, `"type":"function"`, `"type":"other"`, 1),
+		"changed call id":      chatDelta(`{"tool_calls":[{"index":0,"id":"other"}]}`) + final,
+		"changed name":         chatDelta(`{"tool_calls":[{"index":0,"function":{"name":"other"}}]}`) + final,
+		"changed type":         chatDelta(`{"tool_calls":[{"index":0,"type":"other"}]}`) + final,
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stats Stats
+			got, err := readChat(iotest.OneByteReader(strings.NewReader(wire)), func() {}, &stats)
+			disconnected := !strings.HasSuffix(wire, chatDone)
+			if err == nil || got != nil || strings.Contains(err.Error(), "private") || stats.Disconnect != disconnected {
+				t.Fatalf("got %s, %v, disconnect %t", got, err, stats.Disconnect)
+			}
+		})
+	}
+}

@@ -3,13 +3,17 @@
 Khadga is a Go agent in development for offline compromise assessments
 of Linux systems. The supervisor assigns one runbook item at a time,
 checks the output and records what passed. The current build supports
-synthetic runs only.
+synthetic runs only. Start with the [stub item](#run-the-synthetic-item)
+or run a [synthetic assessment](docs/go-assessment.md) to exercise coverage,
+independent review and release on a generated guest capture. The assessment
+[displays and retains the chat](docs/go-assessment.md#monitor-and-retain-the-chat),
+including reasoning text returned by the model.
 
 ## Run the synthetic item
 
-Khadga supports **Linux only** on amd64 and arm64. The CLI runs one synthetic
-runbook item, `S.1`, using a scratch project and a local stub model. By
-default it reads no host settings. It uses no case data or credentials.
+Khadga supports **Linux only** on amd64 and arm64. The `synthetic` command
+runs item `S.1` using a scratch project and a local stub model. By default
+it reads no host settings. It uses no case data or credentials.
 
 Use [Go 1.27.3](docs/go-sbom.md) to build and test offline. To run the CLI
 or the full integration suite, use an unprivileged account with working user
@@ -99,7 +103,7 @@ literal. Project settings, `local.conf` and shell expansion are ignored.
 
 Use `khadga synthetic -settings` to exercise the model ID, private relay
 port and limits against the stub. The configured upstream address and
-additional mounts are validated only. A synthetic run never connects to
+additional mounts are validated only. This command never connects to
 that address or mounts those paths. Independent checks get no model settings.
 For a retained run, use `khadga synthetic -settings -resume DIR` with the
 same effective settings. Restart refuses a changed model ID, relay port
@@ -148,7 +152,8 @@ the stream clock stops while the item and case clocks keep running.
 A batch that would exceed the remaining call budget fails before any call
 runs. The stub counts serialized request bytes, including tools and replay,
 against 80% of a 64 KiB context.
-This is a test convention. Live token counting remains unimplemented.
+The assessment also records server-reported token counts when available.
+The byte budget is independent of model-specific token capacity.
 
 Case expiry pauses the run. Use `synthetic -no-case-deadline` on a new run
 or add the flag to `synthetic -resume DIR` to disable only the case clock.
@@ -168,9 +173,10 @@ descriptors and mount permissions before starting work. A failed isolation
 check stops the run. There is no unsandboxed fallback.
 
 Each worker gets a private home, temporary directories and loopback network.
-Only attempts receive a relay socket. It forwards only `POST /v1/responses`
-to that attempt's loopback stub. Separate pipes carry the task and bounded
-worker events. The supervisor owns the lock, write journal and acceptance
+Only model sessions receive a relay socket. The default route forwards
+`POST /v1/responses` to a loopback stub. Only `assess -gateway` can select
+an upstream server. Each relay permits one fixed path. Separate pipes carry
+the task and bounded worker results. The supervisor owns the acceptance
 decision. A worker cannot mark an item complete.
 
 The project is mounted read-only with these exceptions. Changes go straight
@@ -188,10 +194,9 @@ Individual file mounts must already exist. The launcher rejects symlinks,
 hard-linked files, sockets and other special files anywhere in the scratch
 project. The supervisor keeps `run.json` outside the mount.
 
-The CLI exposes only the synthetic `write` call for one new export. The
-other activities are test fixtures. The full suite uses temporary projects,
-local sockets and fixed Bash commands to check both file tools and shell
-writes. It also tests forged events, manifest protection, symlink swaps,
+The model can only call `write` for the assigned file. The full suite uses
+temporary projects, local sockets and fixed Bash commands to check both
+file tools and shell writes. It also tests forged events, manifest protection, symlink swaps,
 network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
 the namespace and socket tests are skipped. Live cases, model-directed shell
 commands and live report release are still outside the scope of this build.
@@ -200,7 +205,7 @@ commands and live report release are still outside the scope of this build.
 
 The tests build a five-file report with one question, one finding and one
 cited export from `S.1`. The normal `synthetic` command runs the item alone.
-Only the test fixture starts a review and requests release.
+The separate `assess` command uses a shorter report for calibration.
 
 | Outcome | Required checks | `04_case/REPORT_DONE` |
 |---|---|---|

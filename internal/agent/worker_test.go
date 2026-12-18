@@ -81,7 +81,7 @@ func TestCallIDsAcrossTurns(t *testing.T) {
 func TestCallIDBytes(t *testing.T) {
 	for _, size := range []int{255, 256, 257} {
 		id := strings.Repeat("ø", 127) + strings.Repeat("x", size-254)
-		calls, err := validateBatch([]jsontext.Value{call(id, args)}, path, make(map[string]bool))
+		calls, err := validateBatch([]jsontext.Value{call(id, args)}, path, make(map[string]bool), 1)
 		if size > 256 {
 			if err == nil || len(calls) != 0 {
 				t.Fatal("oversized call ID accepted")
@@ -136,7 +136,7 @@ func TestAttemptLimits(t *testing.T) {
 	}
 }
 
-func TestAttemptWithTurns(t *testing.T) {
+func TestAttemptWithLimits(t *testing.T) {
 	var turns int
 	model := scripted(func() []jsontext.Value {
 		turns++
@@ -146,7 +146,7 @@ func TestAttemptWithTurns(t *testing.T) {
 		return []jsontext.Value{jsontext.Value(answer)}
 	})
 	write := func(Write) (string, error) { return "ok", nil }
-	if err := AttemptWithTurns(t.Context(), model, "test", path, 1, write); !errors.Is(err, ErrTurnLimit) || turns != 1 {
+	if err := AttemptWithLimits(t.Context(), model, "test", path, 1, 1, write); !errors.Is(err, ErrTurnLimit) || turns != 1 {
 		t.Fatalf("one-turn budget: got %d turns, %v", turns, err)
 	}
 	turns = 0
@@ -237,5 +237,16 @@ func TestNoProgress(t *testing.T) {
 				t.Fatalf("got %d calls, %v; want %d calls, %v", executed, err, tc.wantCalls, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestSingleSubmissionLimit(t *testing.T) {
+	model := scripted(func() []jsontext.Value { return []jsontext.Value{call("one", args), call("two", args)} })
+	err := AttemptWithLimits(t.Context(), model, "test", path, 2, 1, func(Write) (string, error) {
+		t.Fatal("executed part of a two-write submission")
+		return "", nil
+	})
+	if !errors.Is(err, ErrCallLimit) {
+		t.Fatalf("expected call limit, got %v", err)
 	}
 }

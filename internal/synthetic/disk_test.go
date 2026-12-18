@@ -7,6 +7,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 func TestDiskFullDuringExport(t *testing.T) {
@@ -42,7 +44,7 @@ func TestDiskFullDuringExport(t *testing.T) {
 					if len(s.Calls) != 0 && s.Calls[0].Outcome != "pending" {
 						return syscall.ENOSPC
 					}
-					return replaceFile(dir, name, data)
+					return localfile.Replace(dir, name, data)
 				}
 			}
 			_, err = s.execute(t.Context(), localWorkers{s, testModel(t, stub{}), shortWrite})
@@ -109,7 +111,7 @@ func TestDiskFullReservingAttempt(t *testing.T) {
 				if s.Run.Status == running && (id == itemID || len(s.Run.Checks) > 0) {
 					return syscall.ENOSPC
 				}
-				return replaceFile(dir, name, data)
+				return localfile.Replace(dir, name, data)
 			}
 			var err error
 			if id == itemID {

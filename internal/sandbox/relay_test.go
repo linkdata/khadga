@@ -46,12 +46,13 @@ func TestRelayRequestBoundary(t *testing.T) {
 		}
 		io.WriteString(w, "data: {}\n\n")
 	}))
-	handler := relayHandler(upstream.Client().Transport)
+	handler := relayHandler(upstream.Client().Transport, modelPath)
 	for _, tc := range []struct {
 		method, path, body string
 		want               int
 	}{
 		{"GET", modelPath, "", 403},
+		{"POST", chatPath, "{}", 403},
 		{"POST", modelPath + "?query", "", 403},
 		{"POST", "http://stub.invalid" + modelPath, "", 403},
 		{"POST", modelPath, strings.Repeat("x", 1<<20+1), 413},
@@ -104,7 +105,7 @@ func TestRelayStreamingAndCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer serveRelay(ctx, inner, "unix", relay.Socket, nil)()
+	defer serveHandler(ctx, inner, relayHandler(pinnedTransport("unix", relay.Socket), modelPath), nil)()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://"+inner.Addr().String()+modelPath, strings.NewReader("{}"))
 	if err != nil {
 		t.Fatal(err)

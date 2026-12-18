@@ -13,6 +13,11 @@ at `/usr/bin/bwrap` for sandboxed execution (tested with 0.11.1). The tests
 also use the host's `/bin/bash` and `/bin/sleep`. These programs are separate
 from the static Go binary and are never downloaded by the build.
 
+QEMU and a Linux guest are optional inputs to fixture preparation for the
+[synthetic assessment](go-assessment.md). Khadga consumes a capture and
+generates the disk image in Go. The test suite requires no VM, model server
+or gateway credentials.
+
 ## Toolchain verification
 
 Compare the build host's distribution archive with the [published

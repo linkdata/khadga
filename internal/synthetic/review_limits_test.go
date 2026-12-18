@@ -8,6 +8,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 func TestOneReviewCorrection(t *testing.T) {
@@ -48,7 +50,7 @@ func TestOneReviewCorrection(t *testing.T) {
 				if strings.Count(order, "R") == tc.passOn {
 					result = "PASS\n"
 				}
-				return replaceFile(s.base, "review.md", []byte(result))
+				return localfile.Replace(s.base, "review.md", []byte(result))
 			}
 			fix := func(ctx context.Context) error {
 				phase(ctx, "F")
@@ -150,7 +152,7 @@ func TestCaseDeadlineCoversRelease(t *testing.T) {
 					if err := run(ctx, name); err != nil {
 						return err
 					}
-					return replaceFile(s.base, "review.md", []byte(result))
+					return localfile.Replace(s.base, "review.md", []byte(result))
 				}
 				err := s.reviewCycle(t.Context(), review, func(ctx context.Context) error { return run(ctx, "fix") })
 				if err == nil {
@@ -203,7 +205,7 @@ func TestReviewInterruptedAfterAcceptance(t *testing.T) {
 	}
 	fixes := 0
 	err = resumed.reviewCycle(t.Context(), func(context.Context) error {
-		return replaceFile(resumed.base, "review.md", []byte("PASS\n"))
+		return localfile.Replace(resumed.base, "review.md", []byte("PASS\n"))
 	}, func(context.Context) error { fixes++; return nil })
 	if err != nil || fixes != 1 || resumed.Release.Stage != finalReview {
 		t.Fatalf("resumed correction: %d fixes, %+v, %v", fixes, resumed.Release, err)

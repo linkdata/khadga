@@ -1,0 +1,180 @@
+package assessment
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/linkdata/khadga/internal/sandbox"
+	"github.com/linkdata/khadga/internal/settings"
+)
+
+// The sandbox re-execs the supervisor's binary for each worker.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == "assessment-worker" {
+		if err := Worker(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestSandboxAssessment(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
+	}
+	ram := strings.Join(markers[:], "\x00")
+	guest := testGuest(t, "ISFTEST-READY\n", ram)
+	runStub := func(t *testing.T, cfg settings.Settings) (string, Metrics, error) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		root := t.TempDir()
+		got, err := Run(ctx, root, guest, cfg, Options{})
+		return filepath.Join(root, "project"), got, err
+	}
+
+	t.Run("complete", func(t *testing.T) {
+		project, got, err := runStub(t, settings.Defaults())
+		if err != nil {
+			t.Fatalf("run: %v, phases %+v", err, got.Phases)
+		}
+		if got.Outcome != "COMPLETE" || got.Gateway || got.MemoryBytes != int64(len(ram)) || got.DiskBytes != diskBytes ||
+			!got.GapCaught || !got.ConflictCaught || !got.ReviewerCaught || got.Reviews != 2 {
+			t.Fatalf("unexpected assessment: %+v", got)
+		}
+		want := []sandbox.Activity{
+			sandbox.Validate, sandbox.Analysis, sandbox.Analysis, sandbox.Draft,
+			sandbox.Review, sandbox.Fix, sandbox.Review, sandbox.Finalize,
+		}
+		if len(got.Phases) != len(want) {
+			t.Fatalf("got %d phases, want %d", len(got.Phases), len(want))
+		}
+		for i, activity := range want {
+			p := got.Phases[i]
+			if p.Activity != activity || p.Failure != "" || p.DurationNS <= 0 {
+				t.Fatalf("phase %d: want %s, got %+v", i, activity, p)
+			}
+			if activity == sandbox.Validate || activity == sandbox.Finalize {
+				if len(p.Turns) != 0 || len(p.Calls) != 0 {
+					t.Fatalf("model activity during %s", activity)
+				}
+				continue
+			}
+			// Each of the six model phases writes once and then acknowledges the result.
+			if len(p.Turns) != 2 || len(p.Calls) != 1 || p.Calls[0].Turn != 1 || p.Calls[0].Failed || p.Calls[0].Bytes <= 0 {
+				t.Fatalf("unexpected turns or writes in phase %d: %+v", i, p)
+			}
+			for _, turn := range p.Turns {
+				if turn.RequestBytes <= 0 || turn.StreamBytes <= 0 || turn.DurationNS <= 0 || turn.Disconnect {
+					t.Fatalf("unexpected metrics in phase %d: %+v", i, turn)
+				}
+			}
+		}
+		chat, err := os.ReadFile(filepath.Join(filepath.Dir(project), "chat.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var events []entry
+		for line := range bytes.Lines(chat) {
+			var e entry
+			if err := json.Unmarshal(line, &e); err != nil {
+				t.Fatal(err)
+			}
+			events = append(events, e)
+		}
+		if len(events) != 26 || events[0].Role != "user" || coverage(events[1].Content) != nil || !errors.Is(coverage(events[2].Content), missingAudit) || events[2].Role != "injection" || events[3].Role != "tool" || events[4].Role != "assistant" {
+			t.Fatal("missing or reordered submission, injection, result or acknowledgment")
+		}
+		if got := bytes.Count(chat, []byte(`"role":"injection"`)); got != 2 {
+			t.Fatalf("got %d injections", got)
+		}
+		data, err := os.ReadFile(filepath.Join(project, manifestPath))
+		if err != nil || len(data) == 0 || got.ReviewedSHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) {
+			t.Fatalf("reviewed hash %q does not match manifest: %v", got.ReviewedSHA256, err)
+		}
+		line, err := read(project, marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := time.Parse(time.DateOnly+"\tCOMPLETE\tInconclusive\n", line); err != nil {
+			t.Fatalf("unexpected completion marker %q", line)
+		}
+	})
+
+	t.Run("turn limit", func(t *testing.T) {
+		cfg := settings.Defaults()
+		cfg.Limits.Turns = 1
+		project, got, err := runStub(t, cfg)
+		if err == nil || got.Outcome != "INCOMPLETE" || got.Reviews != 0 || got.ReviewedSHA256 != "" ||
+			len(got.Phases) != 2 || got.Phases[0].Activity != sandbox.Validate {
+			t.Fatalf("expected early stop: %+v, %v", got, err)
+		}
+		p := got.Phases[1]
+		if p.Activity != sandbox.Analysis || p.Failure != "turn limit" || len(p.Turns) != 1 || len(p.Calls) != 1 || p.Calls[0].Failed {
+			t.Fatalf("expected one successful write before turn limit: %+v", p)
+		}
+		table, err := read(project, coveragePath)
+		if err != nil || !errors.Is(coverage(table), missingAudit) || len(table) != p.Calls[0].Bytes {
+			t.Fatalf("expected the first incomplete table, got %q: %v", table, err)
+		}
+		if _, err := os.Lstat(filepath.Join(project, marker)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("expected no completion marker, got %v", err)
+		}
+	})
+}
+
+func TestAssessmentRefusesUnreviewedChanges(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("set KHADGA_SANDBOX_TEST=1 for Linux namespace tests")
+	}
+	root := t.TempDir()
+	project := filepath.Join(root, "project")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := prepare(project, testGuest(t, "ISFTEST-READY\n", strings.Join(markers[:], "\x00"))); err != nil {
+		t.Fatal(err)
+	}
+	binary, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, err := inspect(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestAtReview := manifest(inv, testTable, testReport)
+	for _, tc := range []struct{ name, review, approved, report string }{
+		{"forged approval", "PASS", "", testReport},
+		{"failed review", "FAIL: incorrect", hash(manifestAtReview), testReport},
+		{"changed after approval", "PASS", hash(manifestAtReview), strings.Replace(testReport, "guest", "system", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := run{project: project, binary: binary, inv: inv, Metrics: Metrics{Outcome: "INCOMPLETE", GapCaught: true, ConflictCaught: true, ReviewerCaught: true, Reviews: 2, ReviewedSHA256: tc.approved}}
+			for path, text := range map[string]string{coveragePath: testTable, reportPath: tc.report, reviewPath: tc.review} {
+				if err := s.replace(path, []byte(text)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.finalize(t.Context(), manifestAtReview); err == nil || s.Outcome != "INCOMPLETE" {
+				t.Fatal("released without approval of these exact bytes")
+			}
+			for _, path := range []string{filepath.Join(project, marker), filepath.Join(root, "release")} {
+				if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("unexpected release file %s: %v", path, err)
+				}
+			}
+		})
+	}
+}

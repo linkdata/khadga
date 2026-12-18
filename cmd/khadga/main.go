@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/linkdata/khadga/internal/assessment"
 	"github.com/linkdata/khadga/internal/settings"
 	"github.com/linkdata/khadga/internal/synthetic"
 )
@@ -17,6 +18,19 @@ func main() {
 }
 
 func run(args []string) int {
+	if len(args) == 1 && args[0] == "assessment-worker" {
+		if assessment.Worker(context.Background()) != nil {
+			return 1
+		}
+		return 0
+	}
+	if len(args) > 0 && args[0] == "assess" {
+		if err := assess(args[1:], os.Stdin); err != nil {
+			fmt.Fprintln(os.Stderr, "khadga:", err)
+			return 1
+		}
+		return 0
+	}
 	if len(args) == 1 && args[0] == "worker" {
 		if err := synthetic.Worker(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, "khadga worker:", err)
@@ -33,7 +47,7 @@ func run(args []string) int {
 	check := len(args) == 1 && args[0] == "check-settings"
 	if !check && (len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
 		(*resume != "" && (*keep || *omit))) {
-		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
+		fmt.Fprintln(os.Stderr, "usage: khadga check-settings | assess -guest DIR [-keep] [-gateway [-chat]] | synthetic [-settings] [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
 		return 2
 	}
 	opt := synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline}

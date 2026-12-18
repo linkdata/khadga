@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/localfile"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -153,7 +154,7 @@ func openSession(path string, opt Options) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &session{root: root, saveRecord: replaceFile, cfg: opt.config()}
+	s := &session{root: root, saveRecord: localfile.Replace, cfg: opt.config()}
 	if err := s.prepare(opt); err != nil {
 		s.close()
 		return nil, err

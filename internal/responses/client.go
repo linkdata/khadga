@@ -8,6 +8,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -27,10 +28,11 @@ var (
 
 type Client struct {
 	httpClient      *http.Client
-	endpoint        string
+	baseURL         string
 	model           string
 	firstOutput     time.Duration
 	contextCapacity int
+	observe         func(Stats)
 }
 
 // New uses a direct connection to the relay. Tests can pass the transport
@@ -49,7 +51,7 @@ func NewWithFirstOutput(baseURL, model string, transport http.RoundTripper, firs
 			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		endpoint:        baseURL + "/v1/responses",
+		baseURL:         baseURL,
 		model:           model,
 		firstOutput:     firstOutput,
 		contextCapacity: limits.ContextCapacity,
@@ -71,12 +73,30 @@ func relayTransport(dial func(context.Context, string, string) (net.Conn, error)
 }
 
 func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	body, err := json.Marshal(map[string]any{
+	return c.post(ctx, "/v1/responses", map[string]any{
 		"model": c.model, "input": input, "tools": tools,
 		"stream": true, "store": false,
-	})
+	}, readMeasuredStream)
+}
+
+type streamReader func(io.Reader, func(), *Stats) ([]jsontext.Value, error)
+
+func (c *Client) post(ctx context.Context, path string, request any, read streamReader) ([]jsontext.Value, error) {
+	var stats *Stats
+	var start, last time.Time
+	if observe := c.observe; observe != nil {
+		stats, start = &Stats{}, time.Now()
+		defer func() {
+			stats.DurationNS = time.Since(start).Nanoseconds()
+			observe(*stats)
+		}()
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
+	}
+	if stats != nil {
+		stats.RequestBytes = len(body)
 	}
 	// The synthetic model counts one context unit per serialized byte,
 	// including tool definitions and all replayed items. Reserve output
@@ -86,7 +106,7 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -103,6 +123,15 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 			<-ctx.Done()
 			return
 		}
+		if stats != nil {
+			now := time.Now()
+			if last.IsZero() {
+				stats.PrefillNS = now.Sub(start).Nanoseconds()
+			} else {
+				stats.MaxPauseNS = max(stats.MaxPauseNS, now.Sub(last).Nanoseconds())
+			}
+			last = now
+		}
 		timer = time.AfterFunc(limits.Inactivity, func() { cancel(ErrInactivity) })
 	}
 	res, err := c.httpClient.Do(req)
@@ -113,6 +142,9 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 		if errors.Is(err, context.DeadlineExceeded) {
 			return nil, ErrConnectionTimeout
 		}
+		if stats != nil {
+			stats.Disconnect = disconnected(err)
+		}
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}
 	defer res.Body.Close()
@@ -122,8 +154,14 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 	if mediaType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err != nil || mediaType != "text/event-stream" {
 		return nil, errors.New("expected a model event stream")
 	}
-	output, err := readStream(res.Body, progress)
+	output, err := read(res.Body, progress, stats)
+	if stats != nil && err != nil && !last.IsZero() {
+		stats.MaxPauseNS = max(stats.MaxPauseNS, time.Since(last).Nanoseconds())
+	}
 	if cause := context.Cause(ctx); cause != nil {
+		if stats != nil {
+			stats.Disconnect = false
+		}
 		return nil, cause
 	}
 	return output, err

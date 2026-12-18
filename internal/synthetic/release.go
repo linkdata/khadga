@@ -8,6 +8,8 @@ import (
 	"os"
 	"syscall"
 	"time"
+
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 const (
@@ -126,7 +128,7 @@ func (s *session) prepareWriter() error {
 	}
 	defer dir.Close()
 	// Draft and fix mount the supervisor's manifest read-only.
-	return replaceFile(dir, manifest, nil)
+	return localfile.Replace(dir, manifest, nil)
 }
 
 type releaseCheck struct {
@@ -188,7 +190,7 @@ func (s *session) reviewReport(ctx context.Context, review func(context.Context)
 	if err != nil {
 		return err
 	}
-	if err := replaceFile(s.base, "review.md", nil); err != nil {
+	if err := localfile.Replace(s.base, "review.md", nil); err != nil {
 		return err
 	}
 	// Reserve the session before launching it. An interruption or restart
@@ -304,7 +306,7 @@ func (s *session) finalizeReport(ctx context.Context, now time.Time, verify func
 		return s.invalidateReport(err)
 	}
 	defer dir.Close()
-	if err := replaceFile(dir, manifest, []byte(check.hashes)); err != nil {
+	if err := localfile.Replace(dir, manifest, []byte(check.hashes)); err != nil {
 		return s.invalidateReport(err)
 	}
 	if err := s.reportPhase(ctx, verify); err != nil {
@@ -359,5 +361,5 @@ func (s *session) publishReport(persist bool) error {
 	if data, err := readFile(s.base, marker, 16<<10); err == nil && string(data) == line {
 		return nil
 	}
-	return replaceFile(s.base, marker, []byte(line))
+	return localfile.Replace(s.base, marker, []byte(line))
 }

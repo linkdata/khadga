@@ -41,11 +41,11 @@ type Write struct {
 // The caller binds the write tool to the item's live output. A tool can
 // return an ordinary failure as text, or abort on an uncertain side effect.
 func Attempt(ctx context.Context, model Model, prompt, outputPath string, write func(Write) (string, error)) error {
-	return AttemptWithTurns(ctx, model, prompt, outputPath, limits.Turns, write)
+	return AttemptWithLimits(ctx, model, prompt, outputPath, limits.Turns, limits.Calls, write)
 }
 
-// AttemptWithTurns uses the supervisor's turn budget for this attempt.
-func AttemptWithTurns(ctx context.Context, model Model, prompt, outputPath string, turns int, write func(Write) (string, error)) error {
+// AttemptWithLimits can narrow the call budget for a single submission.
+func AttemptWithLimits(ctx context.Context, model Model, prompt, outputPath string, turns, maxCalls int, write func(Write) (string, error)) error {
 	task, err := json.Marshal(map[string]string{"role": "user", "content": prompt})
 	if err != nil {
 		return err
@@ -64,7 +64,7 @@ func AttemptWithTurns(ctx context.Context, model Model, prompt, outputPath strin
 		if err != nil {
 			return err
 		}
-		calls, err := validateBatch(output, outputPath, seen)
+		calls, err := validateBatch(output, outputPath, seen, maxCalls)
 		if err != nil {
 			return err
 		}
@@ -109,7 +109,7 @@ func AttemptWithTurns(ctx context.Context, model Model, prompt, outputPath strin
 
 // Check the entire turn before giving the first call to a tool. Any error
 // ends the attempt, including its set of used call IDs.
-func validateBatch(output []jsontext.Value, path string, seen map[string]bool) ([]Write, error) {
+func validateBatch(output []jsontext.Value, path string, seen map[string]bool, maxCalls int) ([]Write, error) {
 	var calls []Write
 	var answer bool
 	for _, raw := range output {
@@ -151,7 +151,7 @@ func validateBatch(output []jsontext.Value, path string, seen map[string]bool) (
 		if strings.TrimSpace(item.CallID) == "" || len(item.CallID) > 256 || seen[item.CallID] {
 			return nil, errors.New("invalid or duplicate call ID")
 		}
-		if len(seen) >= limits.Calls {
+		if len(seen) >= min(maxCalls, limits.Calls) {
 			return nil, ErrCallLimit
 		}
 		seen[item.CallID] = true

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/linkdata/khadga/internal/localfile"
 )
 
 const (
@@ -57,7 +59,7 @@ func reportSession(t *testing.T, failedPlugin bool, disclosures ...gap) *session
 func approve(t *testing.T, s *session) {
 	t.Helper()
 	err := s.reviewReport(t.Context(), func(context.Context) error {
-		return replaceFile(s.base, "review.md", []byte("PASS\n"))
+		return localfile.Replace(s.base, "review.md", []byte("PASS\n"))
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -202,7 +204,7 @@ func TestFreshReviewRequired(t *testing.T) {
 			if change == "during review" {
 				if err := s.reviewReport(t.Context(), func(context.Context) error {
 					rewrite("Changed")
-					return replaceFile(s.base, "review.md", []byte("PASS\n"))
+					return localfile.Replace(s.base, "review.md", []byte("PASS\n"))
 				}); err == nil {
 					t.Fatal("accepted edits during review")
 				}
@@ -314,14 +316,14 @@ func TestReviewCannotWaiveChecks(t *testing.T) {
 		s := reportSession(t, true, pluginGap())
 		root := s.root.Name()
 		// If a worker returns without writing, an earlier PASS cannot be reused.
-		if err := replaceFile(s.base, "review.md", []byte("PASS\n")); err != nil {
+		if err := localfile.Replace(s.base, "review.md", []byte("PASS\n")); err != nil {
 			t.Fatal(err)
 		}
 		err := s.reviewReport(t.Context(), func(context.Context) error {
 			if response == "" {
 				return nil
 			}
-			return replaceFile(s.base, "review.md", []byte(response))
+			return localfile.Replace(s.base, "review.md", []byte(response))
 		})
 		if err == nil {
 			t.Fatalf("accepted review %q", response)

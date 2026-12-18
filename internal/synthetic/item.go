@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/localfile"
 	"github.com/linkdata/khadga/internal/settings"
 )
 
@@ -85,7 +86,7 @@ func (s *session) render() error {
 	if data, err := readFile(s.base, "progress.md", 1024); err == nil && string(data) == line {
 		return nil
 	}
-	return replaceFile(s.base, "progress.md", []byte(line))
+	return localfile.Replace(s.base, "progress.md", []byte(line))
 }
 
 func (s *session) block(reason string, failure error) error {

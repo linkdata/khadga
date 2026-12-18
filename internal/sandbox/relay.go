@@ -22,6 +22,7 @@ import (
 const (
 	SocketPath = "/run/model.sock"
 	modelPath  = "/v1/responses"
+	chatPath   = "/v1/chat/completions"
 )
 
 type Relay struct {
@@ -42,6 +43,10 @@ func StartRelay(ctx context.Context, upstream string) (*Relay, error) {
 	if !ok || err != nil || !target.Addr().IsLoopback() || target.Addr().Zone() != "" || target.Port() == 0 {
 		return nil, errors.New("expected a loopback model URL with a port")
 	}
+	return startSocket(ctx, relayHandler(pinnedTransport("tcp", target.String()), modelPath))
+}
+
+func startSocket(ctx context.Context, handler http.Handler) (*Relay, error) {
 	dir, err := os.MkdirTemp("/tmp", "khadga-relay-")
 	if err != nil {
 		return nil, err
@@ -53,12 +58,21 @@ func StartRelay(ctx context.Context, upstream string) (*Relay, error) {
 		return nil, err
 	}
 	// A Unix listener unlinks its socket on close.
-	stop := serveRelay(ctx, listener, "tcp", target.String(), func() { os.Remove(dir) })
+	stop := serveHandler(ctx, listener, handler, func() { os.Remove(dir) })
 	return &Relay{Socket: socket, stop: stop}, nil
 }
 
-// ServeRelay exposes the mounted socket on the worker's private loopback.
+// ServeRelay exposes the Responses endpoint on the worker's private loopback.
 func ServeRelay(ctx context.Context, port int) (string, func(), error) {
+	return serveRelay(ctx, port, modelPath)
+}
+
+// ServeChatRelay exposes only Chat Completions on the worker's private loopback.
+func ServeChatRelay(ctx context.Context, port int) (string, func(), error) {
+	return serveRelay(ctx, port, chatPath)
+}
+
+func serveRelay(ctx context.Context, port int, path string) (string, func(), error) {
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
@@ -73,20 +87,27 @@ func ServeRelay(ctx context.Context, port int) (string, func(), error) {
 	if err != nil {
 		return "", nil, err
 	}
-	return "http://" + listener.Addr().String(), serveRelay(ctx, listener, "unix", SocketPath, nil), nil
+	handler := relayHandler(pinnedTransport("unix", SocketPath), path)
+	return "http://" + listener.Addr().String(), serveHandler(ctx, listener, handler, nil), nil
 }
 
-func serveRelay(ctx context.Context, listener net.Listener, network, address string, cleanup func()) func() {
+// Dial only the host-selected destination. A fresh transport uses neither
+// proxy discovery nor any worker-supplied network address.
+func pinnedTransport(network, address string) *http.Transport {
 	dialer := net.Dialer{Timeout: limits.Connection}
-	transport := &http.Transport{
+	return &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, address)
 		},
-		DisableKeepAlives:  true,
-		DisableCompression: true,
+		TLSHandshakeTimeout: limits.Connection,
+		DisableKeepAlives:   true,
+		DisableCompression:  true,
 	}
+}
+
+func serveHandler(ctx context.Context, listener net.Listener, handler http.Handler, cleanup func()) func() {
 	server := &http.Server{
-		Handler:        relayHandler(transport),
+		Handler:        handler,
 		ReadTimeout:    30 * time.Second,
 		MaxHeaderBytes: 16 << 10,
 		BaseContext:    func(net.Listener) context.Context { return ctx },
@@ -112,9 +133,13 @@ func serveRelay(ctx context.Context, listener net.Listener, network, address str
 
 // Build a new request at both boundaries. Caller-supplied URLs, credentials
 // and headers never reach the model. RoundTrip cannot follow redirects.
-func relayHandler(target http.RoundTripper) http.HandlerFunc {
+func relayHandler(target http.RoundTripper, path string) http.HandlerFunc {
+	return relayTo(target, "http://model", path, "")
+}
+
+func relayTo(target http.RoundTripper, origin, path, token string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.RequestURI != modelPath {
+		if r.Method != http.MethodPost || r.RequestURI != path {
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
@@ -123,13 +148,16 @@ func relayHandler(target http.RoundTripper) http.HandlerFunc {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
 		}
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, "http://model"+modelPath, bytes.NewReader(body))
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, origin+path, bytes.NewReader(body))
 		if err != nil {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "text/event-stream")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
 		res, err := target.RoundTrip(req)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)

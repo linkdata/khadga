@@ -17,6 +17,7 @@ import (
 	"testing/synctest"
 
 	"github.com/linkdata/khadga/internal/agent"
+	"github.com/linkdata/khadga/internal/localfile"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -280,12 +281,12 @@ func (w localWorkers) attempt(ctx context.Context, task string) error {
 }
 
 func writeExport(base *os.File, content string) (string, error) {
-	dir, err := openAt(base, "exports", syscall.O_DIRECTORY)
+	dir, err := localfile.OpenAt(base, "exports", syscall.O_DIRECTORY)
 	if err != nil {
 		return "", err
 	}
 	defer dir.Close()
-	err = createFile(dir, outputName, []byte(content))
+	err = localfile.Create(dir, outputName, []byte(content))
 	if errors.Is(err, os.ErrExist) {
 		return "file already exists", nil
 	}
