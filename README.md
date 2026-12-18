@@ -1,11 +1,12 @@
 # Khadga
 
-Khadga can check one small text export or run a practice assessment.
+Khadga checks observations against small text exports from forensic tools.
 It runs on Linux. The default model is an offline stub.
 
-The intended workflow is to make a case directory, put evidence in it
-and run `khadga` there. Today, bare `khadga` prints usage. Extract the
-records you want to examine with a forensic tool first.
+The planned workflow is one folder per investigation. Put evidence in
+`foobar/evidence/`, enter `foobar/` and run `khadga` to start or resume.
+Optional text files in the project root will give the model instructions
+and context. Today, bare `khadga` prints usage. Use the export check below.
 
 ## Install
 
@@ -17,26 +18,28 @@ CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go install -buildvcs=false ./cmd/kha
 export PATH="$(go env GOPATH)/bin:$PATH"
 ```
 
-## Check a text export
+## Check text exports
 
-Use a regular UTF-8 file with 2–200 nonblank lines, LF line endings and
-at most 8 KiB. Try the offline workflow in a private directory.
+Select 1–8 regular UTF-8 files with 2–200 nonblank lines and at most
+8 KiB **in total**. Use LF line endings. Try this offline example.
 
 ```sh
 practice=$(mktemp -d) && cd "$practice" || exit 1
-printf '09:00 backup started\n09:05 backup completed\n' > events.txt
-khadga assess -export events.txt
+printf 'time=09:00 port=3051\ntime=09:05 port=3051\n' > service.txt
+printf 'time=09:02 path=/data/example\n' > access.txt
+khadga assess -export service.txt -export access.txt
 ```
 
 Khadga prints a private run directory and shows the chat as it works.
-Open `project/04_case/findings.md` there. Compare both quotes with
-`project/evidence/observations.txt`. **`PROBE_PASSED` verifies the quotes
-and file checks.** You still need to assess the interpretation. The stub
-only demonstrates the workflow.
+Open `project/04_case/findings.md` there. Check each cited line against
+`project/evidence/S1.txt`, `S2.txt` and so on, in command-line order.
+**`PROBE_PASSED`** means each source has a supported literal observation
+and the review passed. The offline stub scripts the review. Assess the
+significance of the observations yourself.
 
-To use a [private model](docs/go-assessment.md#use-a-private-model), first
-check that every line may be shared with it. The entire export goes to
-the selected server in two reads. Keep the run directory private.
+Before using a [private model](docs/go-assessment.md#use-a-private-model),
+check that **every selected line** may be shared with it. Keep the run
+directory private.
 
 After an interruption, use `khadga assess -resume DIR` with the printed
 directory and repeat any gateway flags.

@@ -4,34 +4,56 @@ The [examiner’s guide](../README.md) covers installation and an offline
 example. Both exercises use the same sandbox and restart checks. Each run
 has its own private logs. Both use a local stub unless you select a gateway.
 
-## Check one export
+## Check export coverage
 
-Use `khadga assess -export FILE` for one selected text export. Prepare it
-with a trusted forensic tool and keep its provenance separately. Khadga
-copies only the selected file. It cannot open a disk image directly.
-Use 2–200 nonblank UTF-8 lines separated by LF, at most 8 KiB in total.
-Tabs are allowed. Control and formatting characters, links and special files
-are rejected. Each encoded result must fit the 16 KiB preview limit.
+Use `khadga assess -export FILE` and repeat `-export` for each additional
+file. Prepare the exports with a trusted forensic tool and keep their
+provenance separately. Khadga cannot open a disk image directly.
 
-A read-only worker inventories the private copy and computes its SHA-256.
-The model sees the fixed name `evidence/observations.txt`. It reads from byte
-zero, follows the returned `next_offset` and writes one finding. The two
-ranges split at a line boundary. The first result has `truncated` set.
-Together the results reveal **the entire export** to the model. Select the
-records and fields accordingly.
+Select 1–8 distinct regular files with at least one record each. Together
+they must fit in 8 KiB and contain 2–200 nonblank UTF-8 records separated
+by LF. Tabs are allowed. Other control characters, formatting characters,
+Unicode line and paragraph separators, links and special files are rejected.
+Each encoded preview must fit in 16 KiB.
 
-Only `04_case/findings.md` is writable. Khadga checks the source, both range
-offsets and one exact whole line from each range before allowing the write.
-It requires a finding and a limitation, then checks the saved file and the
-source against the private record. `PROBE_PASSED` means these checks passed.
-Verify any inference yourself. A quote can be accurate while the conclusion
-goes beyond it. This exercise has no independent review or release marker.
+Khadga copies the files into `project/evidence/` as `S1.txt`, `S2.txt` and
+so on, in selection order. A read-only worker verifies the copies and
+computes SHA-256 over every original byte, including any final LF. Khadga
+gives the model IDs and digests. It omits host filenames. The model reads
+the labelled records from `observations` in two ranges, first at byte zero
+and then at the returned `next_offset`. **Every selected record goes to
+the model.** The range offsets refer to this labelled stream. Citations use
+line numbers starting at one in each original file.
 
-The project is retained automatically. One session has three serial calls
-and up to five requests. Four requests are required, including the final
-answer. A fifth can cover a request lost to an interruption or disconnect.
-A lower configured turn limit still applies. Fewer than four turns prevents
-startup. After a disconnect, resume explicitly while budget remains.
+The analysis worker can write only `project/04_case/findings.md`. Read each
+row as a source ID, full SHA-256 digest, claim type, line numbers and literal
+value. For example, after the ID and digest, `repeat 2,5 port=3051` says
+both lines 2 and 5 contain that field.
+
+- `observe` requires exactly one supporting line.
+- `repeat` requires the same value at two or more distinct lines in
+  increasing order within that source. Matches elsewhere do not count.
+- A value is a whole line or an exact whitespace-delimited `key=value`
+  field with a nonempty key and value. Use the whole line for records
+  containing single or double quotes.
+
+Before authorizing the write, Khadga checks every citation and requires
+exactly one row per selected source. A rejected finding gets one fresh
+attempt within the original deadline. Each attempt has two reads, one
+write and a final answer. The configured budget must allow at least four
+requests and is capped at five per session. A spare request can cover a
+disconnect or interruption. Use `-resume` while budget remains.
+
+A separate reviewer receives the proposed rows and only the cited records.
+It can write only `project/04_case/review.md`. A second rejected finding or
+a failed review leaves the check `INCOMPLETE`. The offline stub takes each
+first line and scripts a passing review. With a gateway, a fresh session
+of the selected model reviews the rows.
+
+`PROBE_PASSED` requires verified files and a passing review bound to the
+exact findings. This check covers literal observations. It cannot establish
+intent, causation or completeness of the original evidence. Khadga keeps
+the project and issues no report release marker.
 
 ## Run a practice assessment
 
@@ -135,8 +157,8 @@ khadga assess -resume DIR
 For a gateway run, repeat `-gateway` and the original protocol choice
 (`-chat` if used). Supply a fresh credential on stdin. The model settings
 and limits must match. Omit `-guest`, `-export` and `-keep`. Resume uses
-the existing private directory and keeps the project. Only one supervisor can use it
-at a time.
+the existing private directory and keeps the project. Only one supervisor
+can use it at a time.
 
 A fresh run becomes restartable after the initial read-only inventory
 and first checkpoint. Failed and interrupted projects are then kept

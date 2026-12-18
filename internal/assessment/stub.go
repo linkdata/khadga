@@ -44,7 +44,8 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "expected a keyless streamed Responses request", http.StatusBadRequest)
 		return
 	}
-	probe := req.Input[0].Content == probePrompt
+	prompt := req.Input[0].Content
+	probe := strings.HasPrefix(prompt, "Phase: probe\n")
 	var pages [2]page
 	var item string
 	for i := 1; i < len(req.Input); i += 2 {
@@ -69,17 +70,13 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if item == "" {
 		name := "write"
-		path, content := stubWrite(req.Input[0].Content)
-		if probe {
-			path = findingPath
-			first, _, _ := strings.Cut(pages[0].Text, "\n")
-			second, _, _ := strings.Cut(pages[1].Text, "\n")
-			content = fmt.Sprintf("Source: %s\nRange 0: %s\nRange %d: %s\nFinding: Two records were read.\nLimitation: This is an offline stub.", sourcePath, first, pages[0].Next, second)
-		}
-		args := map[string]any{"path": path, "content": content}
+		var args map[string]any
 		if probe && len(req.Input) < 5 {
 			name = "read"
 			args = map[string]any{"path": sourcePath, "offset": pages[0].Next}
+		} else {
+			path, content := stubWrite(prompt, pages[0].Text+pages[1].Text)
+			args = map[string]any{"path": path, "content": content}
 		}
 		raw, _ := json.Marshal(args)
 		data, _ := json.Marshal(map[string]string{"type": "function_call", "id": fmt.Sprintf("fc_%d", len(req.Input)), "status": "completed", "name": name, "call_id": fmt.Sprintf("call_%d", len(req.Input)), "arguments": string(raw)})
@@ -91,9 +88,25 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, `data: {"type":"response.completed","response":{"status":"completed","output":[%s]}}`+"\n\n", item)
 }
 
-func stubWrite(prompt string) (path, content string) {
+func stubWrite(prompt, observations string) (path, content string) {
 	phase, _, _ := strings.Cut(prompt, "\n")
 	switch phase {
+	case "Phase: probe":
+		var rows strings.Builder
+		observations = "\n" + observations
+		for line := range strings.SplitSeq(prompt, "\n") {
+			id, digest, _ := strings.Cut(line, " ")
+			if len(digest) != 64 || !strings.HasPrefix(id, "S") {
+				continue
+			}
+			if _, rest, ok := strings.Cut(observations, "\n"+id+":1 "); ok {
+				first, _, _ := strings.Cut(rest, "\n")
+				fmt.Fprintf(&rows, "%s observe 1 %s\n", line, first)
+			}
+		}
+		return findingPath, rows.String()
+	case "Phase: check export":
+		return reviewPath, "PASS"
 	case "Phase: coverage":
 		return coveragePath, "BOOT.LOG: web service on port 8080\n" +
 			"AUDIT.LOG: opened /tmp/isftest-open.txt and client session on port 4444\n" +

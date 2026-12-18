@@ -50,7 +50,7 @@ type run struct {
 }
 
 type Options struct {
-	Export  string
+	Exports []string
 	Token   string
 	Chat    bool
 	Monitor io.Writer
@@ -63,12 +63,12 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 	s := run{record: record{
 		Version:      1,
 		CaseDeadline: time.Now().UTC().Add(limits.Case),
-		Metrics:      Metrics{Outcome: "INCOMPLETE", Probe: opt.Export != "", Gateway: opt.Token != "", Chat: opt.Chat},
+		Metrics:      Metrics{Outcome: "INCOMPLETE", Probe: len(opt.Exports) > 0, Gateway: opt.Token != "", Chat: opt.Chat},
 	}}
 	if s.Probe && cfg.Limits.Turns < probeCalls+1 {
 		return s.Metrics, errors.New("the export probe requires at least four model turns")
 	}
-	if (opt.Chat && opt.Token == "") || (guest != "" && opt.Export != "") || (guest == "" && opt.Export == "") != opt.Resume {
+	if (opt.Chat && opt.Token == "") || (guest != "" && len(opt.Exports) > 0) || (guest == "" && len(opt.Exports) == 0) != opt.Resume {
 		return s.Metrics, errors.New("invalid assessment options")
 	}
 	root, err := filepath.Abs(root)
@@ -94,7 +94,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 	}
 	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns)
 	s.Limits["calls"] = 1
-	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%q%#v%#v", probePrompt, brief, coverageRequest,
+	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%q%q%#v%#v", probePrompt, probeReview, brief, coverageRequest,
 		reportRequest, reviewRequest, promptFormat, retryRequest, cfg.Model, cfg.Limits))
 	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
@@ -120,7 +120,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 			deadline := s.CaseDeadline
 			if !s.FinalDeadline.IsZero() {
 				deadline = s.FinalDeadline
-			} else if n := len(s.Sessions); n > 0 && (!s.Sessions[n-1].Done || n == 1) {
+			} else if n := len(s.Sessions); n > 0 && (!s.Sessions[n-1].Done || n == 1 && (!s.Probe || s.Sessions[0].Outcome == "rejected")) {
 				deadline = s.Sessions[n-1].Deadline
 			}
 			if !time.Now().Before(deadline) {
@@ -137,7 +137,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 			return s.Metrics, err
 		}
 		if s.Probe {
-			err = prepareProbe(s.project, opt.Export)
+			s.Inventory, err = prepareProbe(s.project, opt.Exports)
 		} else {
 			err = prepare(s.project, guest)
 		}
@@ -153,12 +153,14 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		}
 		return s.Metrics, err
 	}
-	if opt.Resume {
-		if *initial.Inventory != s.Inventory {
-			err = s.stop(errors.New("input inventory changed"))
-			return s.Metrics, err
+	if (opt.Resume || s.Probe) && *initial.Inventory != s.Inventory {
+		err = errors.New("input inventory changed")
+		if opt.Resume {
+			err = s.stop(err)
 		}
-	} else {
+		return s.Metrics, err
+	}
+	if !opt.Resume {
 		s.log, err = openTranscript(root, opt.Monitor)
 		if err != nil {
 			return s.Metrics, err
@@ -181,11 +183,10 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		err = s.stop(err)
 		return s.Metrics, err
 	}
-	sessions := 6
-	if s.Probe {
-		sessions = 1
+	if s.Outcome == probePassed {
+		return s.Metrics, nil
 	}
-	if len(s.Sessions) < sessions || !s.Sessions[sessions-1].Done {
+	if s.Probe || len(s.Sessions) < 6 || !s.Sessions[5].Done {
 		var relay *sandbox.Relay
 		if opt.Token == "" {
 			url, closeStub, err := startStub(cfg.Model.ID)
@@ -211,7 +212,7 @@ func Run(ctx context.Context, root, guest string, cfg settings.Settings, opt Opt
 		s.socket = relay.Socket
 	}
 	if s.Probe {
-		_, err = s.submit(ctx, cfg.Limits.Item, sandbox.Probe, "probe", probePrompt)
+		err = s.coverExports(ctx, cfg.Limits.Item)
 	} else {
 		err = s.exercise(ctx, cfg.Limits.Item)
 	}
@@ -234,7 +235,7 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	n := s.next
 	m := s.model
 	m.Prompt = details
-	if a != sandbox.Probe {
+	if !s.Probe {
 		m.Prompt = fmt.Sprintf(promptFormat, phase, destination(a), brief, s.Inventory.Sources, details)
 	}
 	if len(s.Sessions) < n {
@@ -242,11 +243,11 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 			return "", err
 		}
 		deadline := s.deadline(item)
-		if n == 2 {
+		if n == 2 && (!s.Probe || a == sandbox.Probe) {
 			deadline = s.Sessions[0].Deadline
 		}
 		switch a {
-		case sandbox.Draft:
+		case sandbox.Draft, sandbox.Probe:
 			s.Stage = release.Draft
 		case sandbox.Fix:
 			s.Stage = release.Fix
@@ -258,13 +259,16 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 			s.Stage = stage
 			s.Reviews++
 		}
-		s.Sessions = append(s.Sessions, session{Deadline: deadline})
+		s.Sessions = append(s.Sessions, session{Deadline: deadline, PromptSHA256: hash(m.Prompt)})
 		s.Phases = append(s.Phases, Phase{Activity: a})
 		if err := s.save(entry{Turn: 1, Role: "user", Content: m.Prompt}); err != nil {
 			return "", err
 		}
 	}
 	c, p := &s.Sessions[n-1], &s.Phases[n]
+	if c.PromptSHA256 != hash(m.Prompt) {
+		return "", s.stop(errors.New("session prompt changed"))
+	}
 	if c.Done {
 		return c.Content, nil
 	}
@@ -278,6 +282,16 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	if err != nil {
 		if errors.Is(err, errCheckpoint) {
 			return "", err
+		}
+		if rejected, ok := errors.AsType[*rejectedFinding](err); ok {
+			if changed := s.reconcile(); changed != nil {
+				return "", s.stop(changed, rejected.events...)
+			}
+			c.ID, c.Content, c.Outcome, c.Done = rejected.id, rejected.content, "rejected", true
+			p.Turns = append(p.Turns, rejected.stats)
+			p.Failure = rejected.Error()
+			s.Replay = nil
+			return "", s.save(rejected.events...)
 		}
 		if child.Err() != nil {
 			return "", errors.Join(err, s.save())
@@ -311,7 +325,11 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	if err := s.reconcile(); err != nil {
 		return "", s.stop(err, events...)
 	}
-	if s.Probe {
+	if s.Probe && a == sandbox.Review {
+		if strings.TrimSpace(c.Content) != "PASS" {
+			return "", s.stop(errors.New("independent reviewer rejected coverage"), events...)
+		}
+		s.ReviewedSHA256 = hash(s.Sessions[n-2].Content)
 		s.Outcome = probePassed
 	}
 	c.Done = true
@@ -472,6 +490,9 @@ func (s *run) withdraw() error {
 
 func (s *run) stop(cause error, events ...entry) error {
 	s.Stopped = true
+	if s.Probe {
+		s.ReviewedSHA256 = ""
+	}
 	s.Replay = nil
 	s.Outcome = "INCOMPLETE"
 	s.Calibration = nil

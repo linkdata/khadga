@@ -1,6 +1,6 @@
 # Development and tests
 
-See the [examiner’s guide](../README.md) for a text export and the
+See the [examiner’s guide](../README.md) for text exports and the
 [practice assessment](go-assessment.md#run-a-practice-assessment) for the six-session exercise.
 Use the [settings reference](settings.md) to test custom limits.
 
@@ -104,7 +104,10 @@ A batch that would exceed the remaining call budget fails before any call
 runs. The stub counts serialized request bytes, including tools and replay,
 against 80% of a 64 KiB context.
 The [six-session assessment](go-assessment.md) permits one write per session.
-The export check allows two reads, one write and up to five model requests.
+The [export check](go-assessment.md#check-export-coverage) allows two reads
+and one write per analysis attempt. One correction shares the original
+deadline. The fresh review allows one write. Each session has at most five
+model requests.
 Both record server-reported token counts when available.
 The byte budget is independent of model-specific token capacity.
 
@@ -148,8 +151,10 @@ Individual file mounts must already exist. The launcher rejects symlinks,
 hard-linked files, sockets and other special files anywhere in the scratch
 project. The supervisor keeps `run.json` outside the mount.
 
-The model can write only the assigned file. The export check also offers
-`read` on a single source. The tests exercise both protocols with split
+The model can write only the assigned file. Export analysis also offers
+`read` on one labelled stream built from the selected sources. Review
+receives only the rows and their supporting records. The supervisor binds
+each session to its prompt digest before the first request. The tests exercise both protocols with split
 arguments, reasoning replay, duplicate IDs and a disconnect after an accepted
 call. The supervisor checks each result and journals the full exchange before
 the next request. Restart rebuilds the same history without repeating calls.

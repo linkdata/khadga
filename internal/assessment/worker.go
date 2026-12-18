@@ -214,11 +214,11 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 		call := Tool{ID: c.ID, Name: c.Name, Turn: c.Turn, Offset: c.Offset}
 		if c.Name == "read" {
 			start := time.Now()
-			text, err := read(sandbox.Project, c.Path)
+			inv, err := inspectProbe(sandbox.Project)
 			if err != nil {
 				return "", err
 			}
-			data, err := readPage(text, c.Turn, c.Offset)
+			data, err := readPage(inv.Sources, c.Turn, c.Offset)
 			if err != nil {
 				return "", err
 			}

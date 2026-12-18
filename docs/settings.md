@@ -31,7 +31,8 @@ Only `model.host`, `model.port` and `model.id` are required. Use a hostname or
 IP address without a URL scheme, a port from 1 to 65535 and a nonblank model
 ID of at most 512 bytes. The relay port uses the same range. Time limits
 take positive Go durations such as `250ms` or `1h15m`. Turns must be a positive
-integer. The export check requires at least four turns and caps the budget at five.
+integer. The export check requires at least four turns and caps each session
+at five turns.
 Mount entries must be clean absolute paths.
 
 The supervisor reads the file once before starting work. It accepts a

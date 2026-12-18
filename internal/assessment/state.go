@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,15 +20,16 @@ import (
 // The two coverage attempts and both reviews overwrite earlier outputs.
 // Keep each accepted submission so later prompts can be rebuilt exactly.
 type session struct {
-	Requests int       `json:"requests"`
-	Deadline time.Time `json:"deadline"`
-	ID       string    `json:"call_id,omitempty"`
-	Path     string    `json:"path,omitempty"`
-	Started  time.Time `json:"started,omitzero"`
-	Content  string    `json:"content,omitempty"`
-	Digest   string    `json:"intended_sha256,omitempty"`
-	Outcome  string    `json:"result,omitempty"`
-	Done     bool      `json:"done"`
+	PromptSHA256 string    `json:"prompt_sha256"`
+	Requests     int       `json:"requests"`
+	Deadline     time.Time `json:"deadline"`
+	ID           string    `json:"call_id,omitempty"`
+	Path         string    `json:"path,omitempty"`
+	Started      time.Time `json:"started,omitzero"`
+	Content      string    `json:"content,omitempty"`
+	Digest       string    `json:"intended_sha256,omitempty"`
+	Outcome      string    `json:"result,omitempty"`
+	Done         bool      `json:"done"`
 }
 
 type record struct {
@@ -90,7 +92,7 @@ func (s *run) lock(resume bool) error {
 func (s *run) probeBudget() {
 	s.model.Turns = min(s.model.Turns, probeTurns)
 	s.Limits["turns"], s.Limits["calls"] = s.model.Turns, probeCalls
-	s.Limits["attempts"], s.Limits["reviews"] = 1, 0
+	s.Limits["attempts"], s.Limits["reviews"] = 2, 1
 }
 
 func (r record) valid() bool {
@@ -98,9 +100,20 @@ func (r record) valid() bool {
 	order := []sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
 	m := r.Metrics
 	if m.Probe {
-		order = []sandbox.Activity{sandbox.Probe}
-		if r.Date != "" || r.Inventory.ExportSHA256 != hash(r.Inventory.Sources) ||
-			(m.Outcome != "INCOMPLETE" && (m.Outcome != probePassed || n != 1 || !r.Sessions[0].Done || r.Stopped)) {
+		order = []sandbox.Activity{sandbox.Probe, sandbox.Review}
+		if n > 0 && r.Sessions[0].Outcome == "rejected" {
+			order = []sandbox.Activity{sandbox.Probe, sandbox.Probe, sandbox.Review}
+		}
+		sources, err := r.Inventory.observations()
+		if err != nil || sources != r.Inventory.Sources || r.Date != "" || !r.FinalDeadline.IsZero() {
+			return false
+		}
+		if m.Outcome == probePassed {
+			if r.Stopped || n != len(order) || !r.Sessions[n-1].Done || strings.TrimSpace(r.Sessions[n-1].Content) != "PASS" ||
+				r.ReviewedSHA256 != hash(r.Sessions[n-2].Content) {
+				return false
+			}
+		} else if m.Outcome != "INCOMPLETE" || r.ReviewedSHA256 != "" || n == len(order) && r.Sessions[n-1].Done && !r.Stopped {
 			return false
 		}
 	} else if m.Outcome != "INCOMPLETE" && (m.Outcome != "COMPLETE" || r.Date == "") {
@@ -114,8 +127,8 @@ func (r record) valid() bool {
 		r.Sequence < 0 {
 		return false
 	}
-	if r.FinalDeadline.After(r.CaseDeadline) || (r.ReviewedSHA256 != "") != (!r.FinalDeadline.IsZero()) ||
-		(r.ReviewedSHA256 != "" && (n != 6 || !r.Sessions[5].Done || !r.GapCaught || !r.ConflictCaught || !r.ReviewerCaught)) {
+	if !m.Probe && (r.FinalDeadline.After(r.CaseDeadline) || (r.ReviewedSHA256 != "") != (!r.FinalDeadline.IsZero()) ||
+		(r.ReviewedSHA256 != "" && (n != 6 || !r.Sessions[5].Done || !r.GapCaught || !r.ConflictCaught || !r.ReviewerCaught))) {
 		return false
 	}
 	if r.Date != "" {
@@ -127,12 +140,12 @@ func (r record) valid() bool {
 	reviews := 0
 	for i, c := range r.Sessions {
 		p := m.Phases[i+1]
-		if p.Activity != order[i] || c.Deadline.IsZero() || c.Deadline.After(r.CaseDeadline) || (i == 1 && !c.Deadline.Equal(r.Sessions[0].Deadline)) ||
+		if p.Activity != order[i] || c.Deadline.IsZero() || c.Deadline.After(r.CaseDeadline) || (i == 1 && (!m.Probe || p.Activity == sandbox.Probe) && !c.Deadline.Equal(r.Sessions[0].Deadline)) ||
 			c.Requests > m.Limits["turns"] || len(p.Turns)+len(p.Disconnects) > c.Requests || (!c.Done && i != n-1) {
 			return false
 		}
 		switch p.Activity {
-		case sandbox.Draft:
+		case sandbox.Draft, sandbox.Probe:
 			stage = release.Draft
 		case sandbox.Fix:
 			stage = release.Fix
@@ -150,7 +163,7 @@ func (r record) valid() bool {
 
 func (r record) validCalls(i int, c session, p Phase) bool {
 	budget := toolsFor(p.Activity).Calls
-	if len(p.Calls) > budget || c.Done && (c.Outcome != "written" || len(p.Turns) != budget+1 ||
+	if len(p.Calls) > budget || c.Done && c.Outcome != "rejected" && (c.Outcome != "written" || len(p.Turns) != budget+1 ||
 		p.Failure != "" || p.Planted != (!r.Metrics.Probe && (i == 0 || i == 2))) {
 		return false
 	}
@@ -172,6 +185,10 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 	}
 	count := len(p.Calls)
 	switch c.Outcome {
+	case "rejected":
+		_, err := r.Inventory.checkFinding(c.Content)
+		return p.Activity == sandbox.Probe && c.Done && c.ID != "" && !seen[c.ID] && c.Digest == "" && c.Path == "" && count == budget-1 && len(p.Turns) == budget &&
+			err != nil && p.Failure == err.Error() && (i == 0 || i == 1 && len(r.Sessions) == 2)
 	case "":
 		if c.ID != "" || c.Digest != "" || c.Path != "" || c.Content != "" || count == budget || p.Planted {
 			return false
@@ -190,8 +207,10 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 	if r.Stopped {
 		return true
 	}
-	if r.Metrics.Probe && (c.Done != (r.Metrics.Outcome == probePassed) || c.ID != "" && checkFinding(r.Inventory.Sources, c.Content) != nil) {
-		return false
+	if p.Activity == sandbox.Probe && c.ID != "" {
+		if _, err := r.Inventory.checkFinding(c.Content); err != nil {
+			return false
+		}
 	}
 	if c.Done {
 		return true
@@ -279,9 +298,18 @@ func (s *run) reconcile() error {
 	counts := map[string]int{".": 4, "04_case": 4, "04_case/exports": 0, "05_report": 1}
 	paths := []string{"case-brief.md", "04_case/log.md", "04_case/findings.md", coveragePath, reportPath, reviewPath, manifestPath}
 	if s.Probe {
-		expected = map[string]string{sourcePath: s.Inventory.Sources, findingPath: ""}
-		counts = map[string]int{".": 2, "evidence": 1, "04_case": 1}
-		paths = []string{sourcePath, findingPath}
+		expected = map[string]string{findingPath: "", reviewPath: ""}
+		counts = map[string]int{".": 2, "evidence": 0, "04_case": 2}
+		paths = []string{findingPath, reviewPath}
+		for i, src := range s.Inventory.Exports {
+			if src.SHA256 == "" {
+				break
+			}
+			path := filepath.Join("evidence", exportName(i))
+			paths = append(paths, path)
+			expected[path] = src.Text
+			counts["evidence"]++
+		}
 	}
 	var pending *session
 	for i := range s.Sessions {
@@ -295,7 +323,11 @@ func (s *run) reconcile() error {
 			return errors.New("failed direct write")
 		}
 	}
-	if s.ReviewedSHA256 != "" {
+	if s.Probe && s.ReviewedSHA256 != "" {
+		if err := release.CheckReviewed(s.ReviewedSHA256, hash(expected[findingPath])); err != nil {
+			return err
+		}
+	} else if s.ReviewedSHA256 != "" {
 		approved := manifest(s.Inventory, expected[coveragePath], expected[reportPath])
 		if err := release.CheckReviewed(s.ReviewedSHA256, hash(approved)); err != nil {
 			return err

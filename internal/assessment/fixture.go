@@ -19,14 +19,14 @@ const brief = "Which guest activities do the two disk logs describe? What do the
 var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel log line", "/tmp/isftest-open.txt"}
 
 // Inventory is comparable so the supervisor can recheck every input after
-// a worker exits. Only the known log contents and marker names enter Sources.
+// a worker exits. Sources contains only the observations offered to the model.
 type Inventory struct {
-	Sources      string `json:"sources"`
-	ExportSHA256 string `json:"export_sha256,omitempty"`
-	DiskSHA256   string `json:"disk_sha256"`
-	MemorySHA256 string `json:"memory_sha256"`
-	SerialSHA256 string `json:"serial_sha256"`
-	MemoryBytes  int64  `json:"memory_bytes"`
+	Sources      string             `json:"sources"`
+	Exports      [maxExports]export `json:"exports,omitzero"`
+	DiskSHA256   string             `json:"disk_sha256"`
+	MemorySHA256 string             `json:"memory_sha256"`
+	SerialSHA256 string             `json:"serial_sha256"`
+	MemoryBytes  int64              `json:"memory_bytes"`
 }
 
 func (inv Inventory) manifest() string {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/linkdata/khadga/internal/agent"
+	"github.com/linkdata/khadga/internal/responses"
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
@@ -178,6 +179,14 @@ func (x exchange) proposal(n int, a sandbox.Activity, seen map[string]bool) (age
 	return call, planted, nil
 }
 
+// A rejected proposal is never authorized or entered as a write receipt.
+type rejectedFinding struct {
+	error
+	id, content string
+	stats       responses.Stats
+	events      []entry
+}
+
 func (s *run) checkpoint(r result) (string, error) {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
@@ -218,9 +227,10 @@ func (s *run) checkpoint(r result) (string, error) {
 		if r.Data != "" || r.Tool != nil {
 			return "", errors.New("write without authorization")
 		}
-		if s.Probe {
-			if err := checkFinding(s.Inventory.Sources, call.Content); err != nil {
-				return "", errors.Join(err, s.save(events...))
+		if p.Activity == sandbox.Probe {
+			if _, err := s.Inventory.checkFinding(call.Content); err != nil {
+				events = append(events, entry{Turn: call.Turn, Role: "tool_error", ID: call.ID, Content: err.Error()})
+				return "", &rejectedFinding{err, call.ID, call.Content, *r.Stats, events}
 			}
 		}
 		current.ID, current.Path, current.Content = call.ID, call.Path, call.Content

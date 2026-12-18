@@ -54,7 +54,7 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, token := range []string{"", "\r\n", strings.Repeat("x", 8193)} {
-		for _, mode := range []string{"-guest", "-resume"} {
+		for _, mode := range []string{"-guest", "-export", "-resume"} {
 			err := assess([]string{mode, guest, "-gateway"}, strings.NewReader(token))
 			if err == nil || !strings.Contains(err.Error(), "credential") {
 				t.Fatalf("%s: expected credential check, got %v", mode, err)
@@ -101,17 +101,21 @@ func TestExportOptions(t *testing.T) {
 	for _, args := range [][]string{
 		{"-export", "a", "-guest", "b"}, {"-export", "a", "-resume", "b"},
 		{"-export", "a", "-chat"}, {"-export", "a", "-keep"}, {"-export", "a", "extra"},
+		{"-export", "", "-export", "a"}, {"-export", "a", "-export="},
 	} {
 		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Errorf("accepted %v: %v", args, err)
 		}
 	}
-	src := filepath.Join(t.TempDir(), "one-line")
+	src := filepath.Join(t.TempDir(), "one-*,two")
 	if err := os.WriteFile(src, []byte("one line\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := assess([]string{"-export", src}, nil); err == nil || !strings.Contains(err.Error(), "records") {
 		t.Fatalf("expected export validation before model access: %v", err)
+	}
+	if err := assess([]string{"-export", src, "-export=" + src}, nil); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("expected both literal export paths to reach the inventory, got %v", err)
 	}
 	if files, err := os.ReadDir(filepath.Join(home, ".local/state/khadga/assessments")); err != nil || len(files) != 0 {
 		t.Fatal("failed import left private files")
