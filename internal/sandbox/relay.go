@@ -32,6 +32,10 @@ type Relay struct {
 
 func (r *Relay) Close() { r.stop() }
 
+// Transport keeps model requests in the supervisor when tools run in
+// separate namespaces without a relay mount.
+func (r *Relay) Transport() http.RoundTripper { return pinnedTransport("unix", r.Socket) }
+
 // StartRelay runs on the host. Bind only the socket into this attempt's
 // sandbox. The synthetic upstream must be a numeric loopback address.
 func StartRelay(ctx context.Context, upstream string) (*Relay, error) {

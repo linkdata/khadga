@@ -199,10 +199,6 @@ func RunProject(ctx context.Context, project string, cfg settings.Settings, opt 
 	if err != nil {
 		return s.Metrics, err
 	}
-	s.Guidance, err = readGuidance(dir)
-	if err != nil {
-		return s.Metrics, err
-	}
 	root := filepath.Join(abs, ".khadga")
 	if _, err := os.Lstat(root); err == nil {
 		opt.Resume = true
@@ -215,6 +211,13 @@ func RunProject(ctx context.Context, project string, cfg settings.Settings, opt 
 				return s.Metrics, fmt.Errorf("project conflict: %s already exists or is inaccessible", name)
 			}
 		}
+	}
+	if opt.Triage {
+		return s.triage(ctx, root, cfg, opt)
+	}
+	s.Guidance, err = readGuidance(dir)
+	if err != nil {
+		return s.Metrics, err
 	}
 	if opt.Monitor != nil && len(s.Guidance) > 0 {
 		fmt.Fprintln(opt.Monitor, "Examiner guidance can be sent to the model and retained in the private chat.")

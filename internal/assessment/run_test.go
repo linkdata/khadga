@@ -20,12 +20,14 @@ import (
 
 // The sandbox re-execs the supervisor's binary for each worker.
 func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "assessment-worker" {
-		if err := Worker(context.Background()); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
+	if len(os.Args) == 2 {
+		if worker := WorkerCommand(os.Args[1]); worker != nil {
+			if err := worker(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(1)
+			}
+			os.Exit(0)
 		}
-		os.Exit(0)
 	}
 	os.Exit(m.Run())
 }

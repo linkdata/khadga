@@ -19,11 +19,14 @@ func main() {
 }
 
 func run(args []string) int {
-	if len(args) == 1 && args[0] == "assessment-worker" {
-		if assessment.Worker(context.Background()) != nil {
-			return 1
+	if len(args) == 1 {
+		if worker := assessment.WorkerCommand(args[0]); worker != nil {
+			if err := worker(); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+			return 0
 		}
-		return 0
 	}
 	if len(args) == 0 || args[0] == "assess" || strings.HasPrefix(args[0], "-") {
 		if err := assess(args, os.Stdin); err != nil {

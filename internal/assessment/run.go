@@ -53,6 +53,8 @@ type run struct {
 }
 
 type Options struct {
+	Triage  bool
+	Kit     string
 	Exports []string
 	Gateway bool
 	Token   string

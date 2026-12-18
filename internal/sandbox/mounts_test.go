@@ -148,6 +148,85 @@ func TestProjectModeBindings(t *testing.T) {
 	rejectPlan(t, cfg)
 }
 
+func TestIsolatedImageMount(t *testing.T) {
+	root := mountFixture(t)
+	if err := os.WriteFile(filepath.Join(root, "evidence", "examiner.img"), []byte("example"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Project: root, ProjectMode: true, Activity: Validate, Image: "examiner.img"}
+	args, files, err := cfg.mounts()
+	for _, f := range files {
+		defer f.Close()
+	}
+	if err != nil || len(files) != 1 || !slices.Equal(args, []string{"--dir", Project + "/case", "--ro-bind-fd", "3", ImagePath}) {
+		t.Fatalf("image alias: %v, %v", args, err)
+	}
+	for _, invalid := range []string{"../case/log.md", ".", "/project/case/log.md", "a/../examiner.img"} {
+		bad := cfg
+		bad.Image = invalid
+		rejectPlan(t, bad)
+	}
+	cfg.Activity = Review
+	rejectPlan(t, cfg)
+}
+
+func TestToolMounts(t *testing.T) {
+	root, kit, runtime := mountFixture(t), t.TempDir(), t.TempDir()
+	venv := filepath.Join(kit, "venv")
+	for _, dir := range []string{venv, runtime, filepath.Join(kit, "root/usr")} {
+		for _, name := range []string{"bin", "lib"} {
+			if err := os.MkdirAll(filepath.Join(dir, name), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	python := filepath.Join(runtime, "bin/python3.13")
+	if err := os.WriteFile(python, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(python, filepath.Join(venv, "bin/python3")); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Project: root, Activity: Validate, ProjectMode: true, Kit: kit}
+	args, files, err := cfg.mounts()
+	for _, f := range files {
+		defer f.Close()
+	}
+	if err != nil || len(files) != 6 || !slices.Equal(args[5:], []string{
+		"--ro-bind-fd", "4", DissectPython, "--ro-bind-fd", "5", "/opt/python/lib", "--ro-bind-fd", "6", "/opt/venv/lib",
+		"--ro-bind-fd", "7", "/opt/kit/bin", "--ro-bind-fd", "8", "/opt/kit/lib",
+	}) {
+		t.Fatalf("unexpected tool mounts %v: %v", args, err)
+	}
+	for _, mutate := range []func(*Config){
+		func(c *Config) { c.ProjectMode = false },
+		func(c *Config) { c.Activity = Probe },
+		func(c *Config) { c.Socket = "socket" },
+		func(c *Config) { c.Kit = "relative" },
+	} {
+		bad := cfg
+		mutate(&bad)
+		rejectPlan(t, bad)
+	}
+	if err := os.Rename(kit+"/root", kit+"/temporarily-absent"); err != nil {
+		t.Fatal(err)
+	}
+	_, pyOnly, err := cfg.mounts()
+	for _, f := range pyOnly {
+		defer f.Close()
+	}
+	if err != nil || len(pyOnly) != 4 {
+		t.Fatalf("Dissect alone: %v", err)
+	}
+	if err := os.Rename(venv+"/lib", venv+"/old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, venv+"/lib"); err != nil {
+		t.Fatal(err)
+	}
+	rejectPlan(t, cfg)
+}
+
 func TestUnsafeProjectMounts(t *testing.T) {
 	root := mountFixture(t)
 	rejectMount(t, root, Activity("unknown"))

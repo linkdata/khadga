@@ -12,6 +12,8 @@ import (
 )
 
 const Project = "/project"
+const ImagePath = Project + "/evidence/image.raw"
+const DissectPython = "/opt/python/bin/python3"
 
 type Activity string
 
@@ -97,6 +99,12 @@ func (cfg Config) mounts() (args []string, files []*os.File, err error) {
 		}
 		args = append(args, "--dir", Project+"/case")
 	}
+	if cfg.Image != "" {
+		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || !fs.ValidPath(cfg.Image) || cfg.Image == "." {
+			return nil, nil, fmt.Errorf("invalid isolated image mount")
+		}
+		plan[0] = binding{path: "evidence/" + cfg.Image, readOnly: true}
+	}
 	if !filepath.IsAbs(project) || project == "/" || filepath.Clean(project) != project {
 		return nil, nil, fmt.Errorf("expected a clean absolute project directory")
 	}
@@ -140,8 +148,68 @@ func (cfg Config) mounts() (args []string, files []*os.File, err error) {
 		if b.readOnly {
 			flag = "--ro-bind-fd"
 		}
-		args = append(args, flag, strconv.Itoa(i+3), filepath.Join(Project, b.path))
+		dest := filepath.Join(Project, b.path)
+		if i == 0 && cfg.Image != "" {
+			dest = ImagePath
+		}
+		args = append(args, flag, strconv.Itoa(i+3), dest)
 		files = append(files, f)
+	}
+	if cfg.Kit != "" {
+		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" {
+			return nil, nil, fmt.Errorf("forensic tools require isolated project validation")
+		}
+		if !filepath.IsAbs(cfg.Kit) || filepath.Clean(cfg.Kit) != cfg.Kit || cfg.Kit == "/" {
+			return nil, nil, fmt.Errorf("expected a clean absolute tool kit directory")
+		}
+		// A trusted kit can supply Dissect, Sleuth Kit, or both. Pin the
+		// interpreter separately since it may be outside the environment.
+		type mount struct{ src, dst string }
+		var mounts []mount
+		python, err := filepath.EvalSymlinks(filepath.Join(cfg.Kit, "venv/bin/python3"))
+		if err == nil {
+			bin := filepath.Dir(python)
+			if filepath.Base(bin) != "bin" || !strings.HasPrefix(filepath.Base(python), "python3") {
+				return nil, nil, fmt.Errorf("unexpected Dissect interpreter")
+			}
+			mounts = append(mounts, mount{python, DissectPython},
+				mount{filepath.Join(filepath.Dir(bin), "lib"), "/opt/python/lib"},
+				mount{filepath.Join(cfg.Kit, "venv/lib"), "/opt/venv/lib"})
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		if _, err := os.Lstat(filepath.Join(cfg.Kit, "root/usr")); err == nil {
+			mounts = append(mounts, mount{filepath.Join(cfg.Kit, "root/usr/bin"), "/opt/kit/bin"},
+				mount{filepath.Join(cfg.Kit, "root/usr/lib"), "/opt/kit/lib"})
+		} else if !os.IsNotExist(err) {
+			return nil, nil, err
+		}
+		if len(mounts) == 0 {
+			return nil, nil, fmt.Errorf("no tool installation found under -kit")
+		}
+		for _, m := range mounts {
+			if strings.HasPrefix(m.src+"/", project+"/") || strings.HasPrefix(project+"/", m.src+"/") {
+				return nil, nil, fmt.Errorf("tool mounts must be separate from the project")
+			}
+			f, err := pinPath(host, m.src[1:])
+			if err != nil {
+				return nil, nil, err
+			}
+			pins[m.dst] = f
+			info, err := f.Stat()
+			if err != nil {
+				return nil, nil, err
+			}
+			valid := info.IsDir()
+			if m.dst == DissectPython {
+				valid = info.Mode().IsRegular() && info.Mode()&0111 != 0
+			}
+			if !valid {
+				return nil, nil, fmt.Errorf("invalid tool mount for %s", m.dst)
+			}
+			args = append(args, "--ro-bind-fd", strconv.Itoa(3+len(files)), m.dst)
+			files = append(files, f)
+		}
 	}
 	return args, files, nil
 }

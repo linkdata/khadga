@@ -26,6 +26,43 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 "$out/khadga" synthetic -omit  # intentional BLOCKED result, exit 1
 ```
 
+## Triage tools
+
+The [blind triage pilot](go-assessment.md#blind-disk-triage) checks
+the [candidate list](../internal/assessment/triage_command.go) before
+offering a command to the model. The same read-only mounts and executable
+selection apply during discovery and execution. Khadga checks startup
+using help, version output or a file identification test. A successful
+probe cannot guarantee support for a particular filesystem or plugin.
+
+System commands come from `/usr/bin`. An optional trusted directory
+can supply either or both of the following.
+
+- Dissect in `venv/lib` with `venv/bin/python3` linked to an interpreter
+  that has its standard library under the same prefix in `lib/`.
+- Sleuth Kit utilities in `root/usr/bin` with libraries in `root/usr/lib`
+  or its architecture-specific Linux subdirectory.
+
+Use a dedicated environment without case data, keys or private configuration.
+Only the selected executable and library trees are mounted. Commands
+receive literal argument vectors. The supervisor handles the gateway
+and retains stdout and stderr together outside the tool sandbox.
+
+Set `KHADGA_TEST_KIT` to the absolute path of this installation with
+`KHADGA_SANDBOX_TEST=1` to exercise the optional tools on generated data.
+The gateway tests use a local stub. The pilot caps each export at 128 MiB
+and each preview at 40 lines or 1,350 bytes of text. Tool processes get
+pipes, `TERM=dumb` and `NO_COLOR=1`. Some tools still emit colors. Previews strip ANSI
+styling before filtering, escape other terminal controls in text and mark
+binary lines. The export and its hash cover the original bytes. Regular expressions
+skip lines exceeding the 64 KiB scan buffer and report the skipped count.
+Tool failures and partial output are marked in the transcript. A subsequent
+request with a different filter or starting line runs the command again.
+The model gets a single session. It can submit one command per turn,
+with at most 4 KiB of JSON arguments. The last turn requests text only.
+Khadga also asks for the answer early when the serialized history nears
+the request limit. These limits are experimental.
+
 ## Test one runbook item
 
 The stub fragments a Responses `write` call. After `response.completed` the

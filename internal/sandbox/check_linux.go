@@ -62,7 +62,8 @@ func SelfTest(a Activity, relay bool) error {
 	if _, err := os.Lstat(".khadga"); !errors.Is(err, os.ErrNotExist) {
 		return errors.New("private supervisor state exposed")
 	}
-	for _, path := range []string{"/", "/run", Project, "case", "case-brief.md", "evidence", "venv",
+	for _, path := range []string{"/", "/run", DissectPython, "/opt/python/lib", "/opt/venv/lib", "/opt/kit/bin", "/opt/kit/lib",
+		Project, "case", "case-brief.md", "evidence", "venv",
 		"case/progress.md", "case/REPORT_DONE", "case/log.md", "case/findings.md",
 		"case/exports", "case/review.md", "report", "report/cited-files.sha256"} {
 		var stat syscall.Statfs_t

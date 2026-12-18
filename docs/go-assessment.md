@@ -33,6 +33,45 @@ inventories the entire set, explains why it stopped and makes no model
 requests. To examine selected text exports separately, use the scratch
 command below.
 
+### Blind disk triage
+
+This exploratory mode uses one raw working copy in a fresh private project.
+Verify that copy against the source before use. The configured Chat Completions
+server must be permitted to receive evidence from **anywhere on the disk**.
+The model decides which tools to run and what to read.
+
+Put the copy in `evidence/` as the only evidence file. The sandbox
+presents it as `/project/evidence/image.raw` to hide the original filename. Run from
+the project root with [private model settings](settings.md).
+
+```sh
+khadga -triage -gateway -chat -kit /absolute/path/to/trusted/tools
+```
+
+Omit `-kit` to use the available system tools alone. In bearer mode, pipe
+the credential to stdin. Keep the tool installation outside the project.
+The [development guide](development.md#triage-tools) describes the layout.
+
+Khadga checks a short list of known utilities in a read-only Linux sandbox.
+The initial message contains the image path and the names of the tools
+that passed. The tool interface describes arguments and output limits.
+Project guidance, other case files and previous conversations are excluded.
+Every invocation gets a fresh sandbox with no model connection or shell.
+Khadga sends numbered previews to the model and saves each command's
+combined output in `case/exports/`. Check the status, truncation notices
+and SHA-256 digest in `.khadga/chat.jsonl` before using an export.
+
+Watch the terminal or follow `.khadga/chat.jsonl` as the model works.
+Khadga compares the image size and SHA-256 before and after the session.
+`TRIAGE_DRAFT` means that at least one tool succeeded, the model supplied
+an answer and the image check passed. Read `case/triage.md` alongside
+the exports. Verify all claims independently. This pilot issues no
+completion marker and has no automatic review. It is a single session.
+If interrupted, preserve its files and use a fresh project for a new run.
+The default 32 turns include the answer. A context limit can shorten
+the session. When comparing with an independent examination, distinguish
+records visible in a preview from unexamined evidence or omitted lines.
+
 ### Generated image runbook
 
 The [five-item checklist](../internal/assessment/checklist.md) exercises

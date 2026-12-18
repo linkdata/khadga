@@ -16,6 +16,8 @@ import (
 
 type Config struct {
 	Binary, Project, Socket string
+	Kit                     string // Trusted forensic tools for project validation only.
+	Image                   string // Single evidence item shown under a neutral name.
 	ProjectMode             bool
 	Activity                Activity
 	Args                    []string

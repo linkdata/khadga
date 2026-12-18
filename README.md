@@ -46,7 +46,8 @@ read `.khadga/chat.jsonl` later.
 
 [Text coverage](docs/go-assessment.md#project-folders) currently accepts
 up to eight small files totalling 8 KiB. Ordinary disk images receive an
-inventory only. Before selecting a
+inventory by default. A separate [blind triage pilot](docs/go-assessment.md#blind-disk-triage)
+lets the model choose read-only tools for a single raw image. Before selecting a
 [private model](docs/go-assessment.md#use-a-private-model), make sure the
 guidance and all evidence records may be shared with it.
 

@@ -29,6 +29,10 @@ type entry struct {
 }
 
 func (r result) events(turn int) ([]entry, error) {
+	return r.modelEvents(turn, false)
+}
+
+func (r result) modelEvents(turn int, triage bool) ([]entry, error) {
 	var entries []entry
 	add := func(role, text string) {
 		if text != "" {
@@ -76,7 +80,9 @@ func (r result) events(turn int) ([]entry, error) {
 				Command string `json:"command"`
 			}
 			e := entry{Turn: turn, Role: "call", ID: item.ID, Name: item.Name}
-			if r.Failure != "" || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
+			if triage && item.Name == "run" && r.Failure == "" {
+				e.Content = item.Arguments
+			} else if r.Failure != "" || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
 				e.Role, e.Content = "invalid_call", item.Arguments
 			} else {
 				e.Path, e.Content = args.Path, args.Content

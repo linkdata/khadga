@@ -27,6 +27,15 @@ type chatCall struct {
 }
 
 func (c Chat) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
+	return c.turn(ctx, input, tools, false)
+}
+
+// FinalTurn replays the same tool history but requests a text answer only.
+func (c Chat) FinalTurn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
+	return c.turn(ctx, input, tools, true)
+}
+
+func (c Chat) turn(ctx context.Context, input, tools []jsontext.Value, final bool) ([]jsontext.Value, error) {
 	var user map[string]string
 	if len(tools) == 0 || len(input)%2 == 0 || json.Unmarshal(input[0], &user) != nil ||
 		len(user) != 2 || user["role"] != "user" || user["content"] == "" {
@@ -70,10 +79,14 @@ func (c Chat) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsonte
 		}
 		messages = append(messages, assistant, map[string]string{"role": "tool", "tool_call_id": call.ID, "content": *result.Output})
 	}
-	return c.post(ctx, "/v1/chat/completions", map[string]any{
+	request := map[string]any{
 		"model": c.model, "messages": messages, "tools": functions, "parallel_tool_calls": false,
 		"stream": true, "stream_options": map[string]bool{"include_usage": true}, "store": false,
-	}, readChat)
+	}
+	if final {
+		request["tool_choice"] = "none"
+	}
+	return c.post(ctx, "/v1/chat/completions", request, readChat)
 }
 
 type chatDeltaFields struct {

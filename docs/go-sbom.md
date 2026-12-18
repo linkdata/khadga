@@ -15,6 +15,11 @@ exercise uses `/bin/bash` and `/usr/bin/od` with hex and ASCII output
 versions with the command. The tests also use `/bin/sleep`. These programs are separate
 from the static Go binary and are never downloaded by the build.
 
+The [optional triage tools](development.md#triage-tools) include
+`file`, `od`, `strings`, Sleuth Kit and Dissect with its Python runtime.
+The examiner supplies these separately. Record the versions installed
+on the examination host when retaining a run.
+
 QEMU and a Linux guest are optional inputs to fixture preparation for the
 [synthetic assessment](go-assessment.md). Khadga consumes a capture and
 generates the disk image in Go. The test suite requires no VM, model server

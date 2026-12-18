@@ -17,7 +17,7 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const assessUsage = "[-gateway [-chat]] | assess (-guest DIR [-keep] | -export FILE [-export FILE ...] | -resume DIR) [-gateway [-chat]]"
+const assessUsage = "[-gateway [-chat]] | -triage [-kit DIR] -gateway -chat | assess (-guest DIR [-keep] | -export FILE [-export FILE ...] | -resume DIR) [-gateway [-chat]]"
 
 func assess(args []string, stdin io.Reader) error {
 	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
@@ -26,8 +26,13 @@ func assess(args []string, stdin io.Reader) error {
 	var guest, resume string
 	var keep bool
 	var exports []string
+	var triage bool
+	var kit string
 	project := len(args) == 0 || args[0] != "assess"
-	if !project {
+	if project {
+		flags.BoolVar(&triage, "triage", false, "start a blind, exploratory disk examination using Chat Completions")
+		flags.StringVar(&kit, "kit", "", "trusted forensic tool installation for -triage")
+	} else {
 		args = args[1:]
 		flags.StringVar(&guest, "guest", "", "synthetic guest capture directory containing serial.log and mem.raw")
 		flags.Func("export", "check a text export and keep the result (repeat for each file)", func(path string) error {
@@ -47,7 +52,7 @@ func assess(args []string, stdin io.Reader) error {
 			modes++
 		}
 	}
-	if err != nil || flags.NArg() != 0 || modes != 1 || (guest == "" && keep) || (*chat && !*gateway) {
+	if err != nil || flags.NArg() != 0 || modes != 1 || (guest == "" && keep) || (*chat && !*gateway) || triage && !*chat || kit != "" && !triage {
 		return errors.New("usage: khadga " + assessUsage)
 	}
 	cfg := settings.Defaults()
@@ -76,6 +81,7 @@ func assess(args []string, stdin io.Reader) error {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "project state: %q\n", filepath.Join(dir, ".khadga"))
+		opt.Triage, opt.Kit = triage, kit
 		return writeMetrics(assessment.RunProject(ctx, dir, cfg, opt))
 	}
 	root := resume
