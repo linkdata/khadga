@@ -105,8 +105,8 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 				return result{}, errors.New("invalid request reservation")
 			}
 			c := &s.Sessions[len(s.Sessions)-1]
-			if c.Outcome == "pending" || c.Outcome == "failed" {
-				return result{}, errors.New("request before successful write receipt")
+			if c.Outcome != "" && c.Outcome != "written" {
+				return result{}, errors.New("request before successful tool receipt")
 			}
 			reserved = c.Requests < t.Model.Turns
 			if reserved {
@@ -157,7 +157,7 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 // The supervisor revalidates the full proposal and its position in the
 // session. Never reconstruct authorizations from the operator's chat log.
 func (x exchange) proposal(n int, a sandbox.Activity, seen map[string]bool) (agent.Call, bool, error) {
-	tools := toolsFor(a)
+	tools := toolsFor(a, n)
 	calls, err := agent.ValidateBatch(x.Output, tools, seen)
 	if err != nil || len(calls) != 1 {
 		return agent.Call{}, false, errors.New("invalid call proposal")
@@ -191,8 +191,24 @@ type rejectedFinding struct {
 func (s *run) checkpoint(r result) (string, error) {
 	n := len(s.Sessions)
 	current, p := &s.Sessions[n-1], &s.Phases[n]
+	if current.Outcome == "bash_pending" {
+		t := r.Tool
+		if t == nil || r.ID != current.ID || t.ID != current.ID || r.Stats != nil || r.Output != nil || r.Data != "" || !t.validBash() {
+			return "", errors.New("unexpected bash result")
+		}
+		event := entry{Turn: t.Turn, Role: "tool", ID: t.ID, Content: t.Bash.output()}
+		if t.Failed {
+			event.Role = "tool_error"
+			current.Outcome = "bash_failed"
+		} else {
+			current.ID, current.Path, current.Outcome, current.Started = "", "", "", time.Time{}
+		}
+		p.Calls = append(p.Calls, *t)
+		s.Replay[0].Result = event.Content
+		return t.ID, s.save(event)
+	}
 	if current.Outcome == "pending" {
-		if r.Tool == nil || current.ID != r.ID || r.Tool.ID != r.ID || r.Tool.Name != mutation(p.Activity) || r.Tool.Offset != 0 ||
+		if r.Tool == nil || r.Tool.Bash != nil || current.ID != r.ID || r.Tool.ID != r.ID || r.Tool.Name != mutation(p.Activity) || r.Tool.Offset != 0 ||
 			r.Tool.DurationNS < 0 || r.Tool.Turn != len(s.Replay) || r.Tool.Bytes != len(current.Content) || r.Stats != nil || r.Output != nil || r.Data != "" {
 			return "", errors.New("unexpected write result")
 		}
@@ -228,7 +244,13 @@ func (s *run) checkpoint(r result) (string, error) {
 			want = rejected.Error()
 		}
 	}
-	if call.Name == "read" || rejected != nil {
+	if call.Name == "bash" {
+		if r.Data != "" || r.Tool != nil {
+			return "", errors.New("bash before authorization")
+		}
+		current.ID, current.Path, current.Outcome = call.ID, bashPath, "bash_pending"
+		current.Started = time.Now().UTC()
+	} else if call.Name == "read" || rejected != nil {
 		t := r.Tool
 		role, size := "tool", len(want)
 		if rejected != nil {

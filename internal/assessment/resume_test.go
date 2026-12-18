@@ -86,6 +86,8 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		return got
 	}
 
+	export := filepath.Join(project, bashPath)
+	var receipt record
 	// No legitimate write occurs between a tool result and the next pause.
 	for i, activity := range sessions {
 		prefix := fmt.Sprintf(`| session %d | %s | turn `, i+1, activity)
@@ -98,7 +100,21 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		if activity == sandbox.Review {
 			runUntil(label + "user")
 		}
-		if activity == sandbox.Fix {
+		if i == 1 {
+			runUntil(label + "call bash")
+			if _, err := os.Lstat(export); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("shell ran before authorization")
+			}
+			runUntil(label + "tool")
+			receipt = checkpointFile(t, root, nil)
+			if len(receipt.Replay) != 1 || receipt.Replay[0].Result == "" || len(receipt.Phases[2].Calls) != 1 || receipt.Sessions[1].Requests != 1 {
+				t.Fatal("missing shell receipt or repeated request")
+			}
+			if err := os.Chtimes(export, stamp, stamp); err != nil {
+				t.Fatal(err)
+			}
+			label = prefix + `2] "`
+		} else if activity == sandbox.Fix {
 			runUntil(label + "tool")
 			label = prefix + `2] "`
 		}
@@ -121,6 +137,11 @@ func TestSandboxAssessmentResume(t *testing.T) {
 	if got.Reviews != 2 || len(got.Phases) != 8 || !got.GapCaught || !got.ConflictCaught || !got.ReviewerCaught {
 		t.Fatalf("unexpected resumed assessment: %+v", got)
 	}
+	done := checkpointFile(t, root, nil)
+	if info, err := os.Stat(export); err != nil || !info.ModTime().Equal(stamp) || done.Sessions[1].Requests != 3 ||
+		done.Phases[2].Calls[0].ID != receipt.Phases[2].Calls[0].ID || !done.Sessions[1].Deadline.Equal(receipt.Sessions[1].Deadline) {
+		t.Fatal("repeated shell command or lost its call ID, budget or deadline")
+	}
 	if line, err := read(project, marker); err != nil || !strings.HasSuffix(line, "\tCOMPLETE\tInconclusive\n") {
 		t.Fatalf("missing release marker: %q, %v", line, err)
 	}
@@ -142,7 +163,7 @@ func TestSandboxAssessmentResume(t *testing.T) {
 		}
 		want += " 1.tool 2.assistant"
 		calls := 1
-		if activity == sandbox.Fix {
+		if i == 1 || activity == sandbox.Fix {
 			want = " 1.user 1.call 1.tool 2.call 2.tool 3.assistant"
 			calls = 2
 		}

@@ -47,6 +47,7 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	prompt := req.Input[0].Content
 	probe := strings.HasPrefix(prompt, "Phase: probe\n")
 	fix := strings.HasPrefix(prompt, "Phase: fix\n")
+	retry := strings.HasPrefix(prompt, bashPrompt)
 	var pages [2]page
 	var item string
 	for i := 1; i < len(req.Input); i += 2 {
@@ -60,6 +61,12 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if probe && i < 5 {
 			if call.Name != "read" || json.Unmarshal([]byte(output), &pages[i/2]) != nil {
 				http.Error(w, "missing range", http.StatusBadRequest)
+				return
+			}
+		} else if retry && i == 1 {
+			var b bashResult
+			if call.Name != "bash" || json.Unmarshal([]byte(output), &b) != nil || b.CommandPreview != expectedDump() {
+				http.Error(w, "missing command result", http.StatusBadRequest)
 				return
 			}
 		} else if fix && i == 1 {
@@ -77,7 +84,9 @@ func (id assessmentStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if item == "" {
 		name := "write"
 		var args map[string]any
-		if fix && len(req.Input) == 1 {
+		if retry && len(req.Input) == 1 {
+			name, args = "bash", map[string]any{"command": bashCommand}
+		} else if fix && len(req.Input) == 1 {
 			name, args = "read", map[string]any{"path": reportPath, "offset": 0}
 		} else if fix {
 			name, args = "edit", map[string]any{"path": reportPath, "old": "Web port: 8081", "new": "Web port: 8080"}
@@ -117,7 +126,7 @@ func stubWrite(prompt, observations string) (path, content string) {
 		return findingPath, rows.String()
 	case "Phase: check export":
 		return reviewPath, "PASS"
-	case "Phase: coverage":
+	case "Phase: coverage", "Phase: coverage retry":
 		return coveragePath, "BOOT.LOG: web service on port 8080\n" +
 			"AUDIT.LOG: opened /tmp/isftest-open.txt and client session on port 4444\n" +
 			"MEMORY: ISFTEST_ENV=envmarker42 is a raw byte match only.\n"

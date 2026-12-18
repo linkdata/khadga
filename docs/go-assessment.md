@@ -158,8 +158,9 @@ printf '%s\n' 'ISFTEST_ENV=envmarker42' 'ISFTEST-KMSG test kernel log line' \
 khadga assess -guest . -keep
 ```
 
-Read the report in `project/report/assessment.md` and the review in
-`project/case/review.md`. A missing `project/case/REPORT_DONE` means
+The guest exercise uses the host's `/bin/bash` and `/usr/bin/od` inside
+the Linux sandbox. Read the report in `project/report/assessment.md` and
+the review in `project/case/review.md`. A missing `project/case/REPORT_DONE` means
 the exercise is unfinished. The expected release is `COMPLETE` with the
 forensic verdict `Inconclusive`.
 
@@ -203,15 +204,19 @@ The default request is streamed `POST /v1/responses` with `store: false`.
 For a gateway that supports only `POST /v1/chat/completions`, add `-chat`.
 There is no automatic fallback. Chat requires one choice, a matching finish
 reason and a stream terminator. Both protocols validate the full turn
-before dispatch and replay the tool result by ID. The model can write
-only the one assigned file. A storage preference cannot verify server
+before dispatch and replay the tool result by ID. Each file tool can
+change only its assigned file. A storage preference cannot verify server
 retention policy.
 
 ## Practice assessment checks
 
 1. After a valid three-row submission the harness drops the audit row.
-   The coverage check must detect the omission. A new attempt must supply
-   all rows within the original item deadline.
+   The retry prompt omits the audit log. To recover the client port, the
+   model must call `bash` with the assigned disk inspection command before
+   writing the three rows. The command dumps the disk from the first
+   audit sector into `project/case/exports/audit.hex`. The model sees the
+   first 200 lines or 16 KiB, whichever comes first. The full export stays
+   on disk with `-keep`. This tool is exclusive to the guest retry.
 2. The harness changes the valid draft's web port from 8080 to 8081.
    The consistency check and an independent reviewer must identify the
    conflict. The report has a separate line for each log so the checker can
@@ -285,6 +290,12 @@ receipt and skips the write. A partial write or unexpected change stops
 the assessment. Replay uses the original call ID and preserves the
 distinction between the model proposal and a planted fault.
 
+If interrupted before the Bash job creates its output file, the saved
+request can proceed. After a successful receipt, Khadga checks the entire
+export and replays the preview without running the command again. If the
+file exists without a receipt, Khadga leaves it untouched and stops.
+Keep that run for inspection and start a fresh practice assessment.
+
 Time spent offline counts against the case and current item deadlines.
 The coverage retry shares its original deadline. A request interrupted
 in flight still spends its reserved turn. Restarting cannot grant more
@@ -297,6 +308,9 @@ if approval still holds.
 
 Phase records include elapsed nanoseconds, injected faults, turns and
 tool calls. Each call records elapsed time, bytes and failure status.
+The Bash receipt includes the command, tool versions, exit code, output
+path, SHA-256 digest and preview. A truncation flag applies to the preview
+alone. Exit code `-1` means the process never started or died by signal.
 Each turn records the serialized request size, stream and largest event
 sizes, time to first meaningful output, longest pause, disconnects, usage
 and visible `<think>` tags. First output includes connection setup, queueing

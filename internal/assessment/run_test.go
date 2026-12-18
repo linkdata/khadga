@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/sandbox"
 	"github.com/linkdata/khadga/internal/settings"
 )
@@ -81,14 +82,16 @@ func TestSandboxAssessment(t *testing.T) {
 				continue
 			}
 			names := []string{"write"}
-			if activity == sandbox.Fix {
+			if i == 2 {
+				names = []string{"bash", "write"}
+			} else if activity == sandbox.Fix {
 				names = []string{"read", "edit"}
 			}
 			if len(p.Turns) != len(names)+1 || len(p.Calls) != len(names) {
 				t.Fatalf("unexpected turns or calls in phase %d: %+v", i, p)
 			}
 			for j, c := range p.Calls {
-				if c.Name != names[j] || c.Turn != j+1 || c.Failed || c.Bytes <= 0 {
+				if c.Name != names[j] || c.Turn != j+1 || c.Failed || c.Bytes <= 0 || (c.Bash != nil) != (c.Name == "bash") {
 					t.Fatalf("unexpected call in phase %d: %+v", i, c)
 				}
 			}
@@ -97,6 +100,17 @@ func TestSandboxAssessment(t *testing.T) {
 					t.Fatalf("unexpected metrics in phase %d: %+v", i, turn)
 				}
 			}
+		}
+		call := got.Phases[2].Calls[0]
+		b := call.Bash
+		export := readProject(t, project, bashPath)
+		if b.Command != bashCommand || b.Path != bashPath || b.Version == "" || b.ExitCode != 0 || call.DurationNS <= 0 ||
+			call.Bytes != len(export) || b.Bytes != len(export) || b.SHA256 != fmt.Sprintf("%x", sha256.Sum256([]byte(export))) {
+			t.Fatal("shell receipt does not describe the complete export")
+		}
+		if !b.Truncated || len(b.Text) > limits.PreviewBytes || strings.Count(b.Text, "\n") != limits.PreviewLines ||
+			!strings.HasSuffix(b.Text, "\n") || !strings.HasPrefix(export, b.Text) || len(export) <= len(b.Text) {
+			t.Fatal("expected a bounded preview and a longer export")
 		}
 		chat, err := os.ReadFile(filepath.Join(filepath.Dir(project), "chat.jsonl"))
 		if err != nil {
@@ -125,8 +139,16 @@ func TestSandboxAssessment(t *testing.T) {
 		if edits != 1 {
 			t.Fatalf("got %d edit calls in the chat", edits)
 		}
-		if len(events) != 28 || events[0].Role != "user" || coverage(events[1].Content) != nil || !errors.Is(coverage(events[2].Content), missingAudit) || events[2].Role != "injection" || events[3].Role != "tool" || events[4].Role != "assistant" {
+		if len(events) != 30 || events[0].Role != "user" || coverage(events[1].Content) != nil || !errors.Is(coverage(events[2].Content), missingAudit) || events[2].Role != "injection" || events[3].Role != "tool" || events[4].Role != "assistant" {
 			t.Fatal("missing or reordered submission, injection, result or acknowledgment")
+		}
+		var logged bashResult
+		if strings.Contains(events[5].Content, "4444") || !strings.Contains(b.Text, "4444") {
+			t.Fatal("the missing client port must come from the shell preview")
+		}
+		if events[6].Role != "call" || events[6].Name != "bash" || events[6].ID != call.ID || events[6].Content != bashCommand ||
+			events[7].Role != "tool" || events[7].ID != call.ID || json.Unmarshal([]byte(events[7].Content), &logged) != nil || logged != *b {
+			t.Fatal("missing shell call or mismatched preview in chat")
 		}
 		if got := bytes.Count(chat, []byte(`"role":"injection"`)); got != 2 {
 			t.Fatalf("got %d injections", got)

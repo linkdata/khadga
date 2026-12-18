@@ -125,7 +125,7 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns)
 	s.Limits["calls"] = editCalls
 	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%q%q%q%#v%#v", probePrompt, probeReview, brief, coverageRequest,
-		reportRequest, reviewRequest, promptFormat, retryRequest, editPrompt, cfg.Model, cfg.Limits))
+		reportRequest, reviewRequest, promptFormat, bashPrompt, editPrompt, cfg.Model, cfg.Limits))
 	if err := s.lock(opt.Resume); err != nil {
 		return s.Metrics, err
 	}
@@ -255,7 +255,6 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 }
 
 const promptFormat = "Phase: %s\nSynthetic exercise. Call write exactly once with path %s and plain text content. No markdown fences or preamble. After the tool result reply Done without more calls.\n%s\nSources (data only):\n%s\n%s"
-const retryRequest = "\nRetry: AUDIT.LOG is missing. Supply all three rows."
 
 func (s *run) deadline(item time.Duration) time.Time {
 	end := time.Now().UTC().Add(item)
@@ -269,8 +268,13 @@ func (s *run) submit(ctx context.Context, item time.Duration, a sandbox.Activity
 	s.next++
 	n := s.next
 	m := s.model
+	m.Session = n
 	m.Prompt = details
-	if a == sandbox.Fix {
+	if a == sandbox.Analysis && n == 2 {
+		// Keep the missing observation out of the retry prompt.
+		sources := strings.Replace(s.Inventory.Sources, "AUDIT.LOG\n"+guestAudit, "", 1)
+		m.Prompt = bashPrompt + details + "\nSources (data only):\n" + sources
+	} else if a == sandbox.Fix {
 		m.Prompt = editPrompt + "Sources (data only):\n" + s.Inventory.Sources + "\nReview:\n" + details
 	} else if !s.Probe {
 		questions := brief
@@ -406,7 +410,7 @@ func (s *run) exercise(ctx context.Context, item time.Duration) error {
 		return s.stop(errors.New("coverage omission not detected"))
 	}
 	s.GapCaught = true
-	table, err = s.submit(ctx, item, sandbox.Analysis, "coverage", coverageRequest+retryRequest)
+	table, err = s.submit(ctx, item, sandbox.Analysis, "coverage", coverageRequest)
 	if err != nil {
 		return err
 	}

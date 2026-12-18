@@ -36,6 +36,7 @@ type task struct {
 
 // Only the selected observations and the inner relay are visible here.
 type modelTask struct {
+	Session     int        `json:"session"`
 	Chat        bool       `json:"chat"`
 	ID          string     `json:"id"`
 	Port        int        `json:"port"`
@@ -52,13 +53,14 @@ type exchange struct {
 }
 
 type Tool struct {
-	ID         string `json:"call_id"`
-	Name       string `json:"name"`
-	Offset     int    `json:"offset,omitzero"`
-	Turn       int    `json:"turn"`
-	DurationNS int64  `json:"duration_ns"`
-	Bytes      int    `json:"bytes"`
-	Failed     bool   `json:"failed"`
+	Bash       *bashResult `json:"bash,omitempty"`
+	ID         string      `json:"call_id"`
+	Name       string      `json:"name"`
+	Offset     int         `json:"offset,omitzero"`
+	Turn       int         `json:"turn"`
+	DurationNS int64       `json:"duration_ns"`
+	Bytes      int         `json:"bytes"`
+	Failed     bool        `json:"failed"`
 }
 
 type Phase struct {
@@ -160,6 +162,8 @@ func failure(err error) string {
 		return "turn limit"
 	case errors.Is(err, errToolOrder):
 		return errToolOrder.Error()
+	case errors.Is(err, errBash):
+		return errBash.Error()
 	case errors.Is(err, agent.ErrNoProgress):
 		return agent.ErrNoProgress.Error()
 	default:
@@ -212,7 +216,7 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 	if m.Chat {
 		model.Model = responses.Chat{Client: client}
 	}
-	tools := toolsFor(a)
+	tools := toolsFor(a, m.Session)
 	var draft string
 	return agent.AttemptWithLimits(ctx, &model, m.Prompt, tools, m.Turns, func(c agent.Call) (string, error) {
 		replayed := c.Turn <= len(m.Replay)
@@ -228,6 +232,9 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 			return data, nil
 		}
 		call := Tool{ID: c.ID, Name: c.Name, Turn: c.Turn, Offset: c.Offset}
+		if c.Name == "bash" {
+			return out.bash(ctx, in, call, replayed)
+		}
 		start := time.Now()
 		if c.Name == "read" {
 			var data string

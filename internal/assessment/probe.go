@@ -22,9 +22,13 @@ const (
 	probePassed = "PROBE_PASSED"
 )
 
-func toolsFor(a sandbox.Activity) agent.Tools {
+func toolsFor(a sandbox.Activity, session int) agent.Tools {
 	tools := agent.Tools{Output: destination(a), Calls: 1}
 	switch a {
+	case sandbox.Analysis:
+		if session == 2 {
+			tools.Bash, tools.Calls = bashCommand, 2
+		}
 	case sandbox.Probe:
 		tools.Source, tools.Calls = sourcePath, probeCalls
 	case sandbox.Fix:

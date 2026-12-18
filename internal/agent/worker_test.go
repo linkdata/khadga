@@ -41,7 +41,7 @@ func toolCall(name, id, arguments string) jsontext.Value {
 
 func TestRejectWholeBatch(t *testing.T) {
 	for name, bad := range map[string]jsontext.Value{
-		"unknown tool":      jsontext.Value(`{"type":"function_call","call_id":"two","name":"bash","arguments":"{}"}`),
+		"unknown tool":      toolCall("other", "two", "{}"),
 		"forged completion": jsontext.Value(`{"type":"completed"}`),
 		"empty message":     jsontext.Value(`{"type":"message","role":"assistant"}`),
 		"duplicate ID":      call("one", args),
@@ -289,6 +289,71 @@ func TestReadScope(t *testing.T) {
 		return "", nil
 	}); !errors.Is(err, ErrParallel) {
 		t.Fatalf("parallel calls: %v", err)
+	}
+}
+
+func TestBashScope(t *testing.T) {
+	const command = "sha256sum evidence/disk.img"
+	const job = `{"command":"sha256sum evidence/disk.img"}`
+	tools := Tools{Output: path, Bash: command, Calls: 2}
+	check := func(items ...jsontext.Value) ([]Call, error) {
+		return ValidateBatch(items, tools, make(map[string]bool))
+	}
+	first := toolCall("bash", "a", job)
+	want := Call{ID: "a", Name: "bash", Command: command}
+	if calls, err := check(first); err != nil || len(calls) != 1 || calls[0] != want {
+		t.Fatalf("assigned command: %+v, %v", calls, err)
+	}
+	for _, bad := range []string{
+		`{}`, `{"command":""}`, `{"command":null}`, `{"command":[]}`, job[:len(job)-1], job + " {}",
+		`{"cmd":"sha256sum evidence/disk.img"}`, `{"c\u006fmmand":"other",` + job[1:],
+		`{"path":null,` + job[1:], `{"timeout":0,` + job[1:], `{"long":true,` + job[1:],
+		strings.Replace(job, command, command+" ", 1), strings.Replace(job, command, command+" && pwd", 1),
+	} {
+		if _, err := check(toolCall("bash", "a", bad)); err == nil {
+			t.Errorf("accepted bash %s", bad)
+		}
+	}
+	if _, err := check(first, call("b", args)); !errors.Is(err, ErrParallel) {
+		t.Fatalf("parallel command and write: %v", err)
+	}
+	if _, err := check(call("b", args)); err != nil {
+		t.Fatalf("assigned write: %v", err)
+	}
+	tools.Bash = ""
+	if _, err := check(first); err == nil {
+		t.Fatal("enabled bash on a write-only task")
+	}
+}
+
+func TestBashSchema(t *testing.T) {
+	const command = `printf "%s\n" test`
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Tools []struct {
+				Name       string `json:"name"`
+				Strict     bool   `json:"strict"`
+				Parameters struct {
+					Required   []string `json:"required"`
+					Properties map[string]struct {
+						Enum []string `json:"enum"`
+					} `json:"properties"`
+				} `json:"parameters"`
+			} `json:"tools"`
+		}
+		if err := json.UnmarshalRead(r.Body, &req); err != nil || len(req.Tools) != 2 ||
+			req.Tools[0].Name != "write" || req.Tools[1].Name != "bash" || !req.Tools[1].Strict ||
+			!slices.Equal(req.Tools[1].Parameters.Required, []string{"command"}) ||
+			!slices.Equal(req.Tools[1].Parameters.Properties["command"].Enum, []string{command}) {
+			t.Errorf("unexpected tools: %+v, %v", req.Tools, err)
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, `data: {"type":"response.completed","response":{"status":"completed","output":[%s]}}`+"\n\n", answer)
+	}))
+	model := responses.New(server.URL, "stub", server.Client().Transport)
+	tools := Tools{Output: path, Bash: command, Calls: 2}
+	if err := AttemptWithLimits(t.Context(), model, "test", tools, 1, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 

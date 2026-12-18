@@ -12,7 +12,7 @@ import (
 	"github.com/linkdata/khadga/internal/limits"
 )
 
-var errCommandTimeout = errors.New("shell command deadline expired")
+var ErrCommandTimeout = errors.New("shell command deadline expired")
 
 // Only the trusted runbook can designate a long-running job. Shorter item
 // and case deadlines remain in force through the parent context.
@@ -21,7 +21,7 @@ func commandContext(parent context.Context, long bool) (context.Context, context
 	if long {
 		budget = limits.LongCommand
 	}
-	return context.WithTimeoutCause(parent, budget, errCommandTimeout)
+	return context.WithTimeoutCause(parent, budget, ErrCommandTimeout)
 }
 
 // runJob is for a dedicated worker with one command at a time. Linux's

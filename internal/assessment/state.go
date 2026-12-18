@@ -199,7 +199,7 @@ func (r record) valid() bool {
 }
 
 func (r record) validCalls(i int, c session, p Phase) bool {
-	tools := toolsFor(p.Activity)
+	tools := toolsFor(p.Activity, i+1)
 	budget := tools.Calls
 	if len(p.Calls) > budget || c.Done && c.Outcome != "rejected" && (c.Outcome != "written" || len(p.Turns) != len(p.Calls)+1 ||
 		p.Failure != "" || p.Planted != (!r.Metrics.Probe && (i == 0 || i == 2))) {
@@ -211,7 +211,13 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 			return false
 		}
 		seen[t.ID] = true
-		if readTurn(tools, t.Turn) {
+		if tools.Bash != "" && j == 0 {
+			if !t.validBash() || t.Failed != (c.Outcome == "bash_failed") {
+				return false
+			}
+		} else if t.Bash != nil {
+			return false
+		} else if readTurn(tools, t.Turn) {
 			want, err := r.readResult(p.Activity, j+1, t.Offset)
 			if err != nil || t.Failed || t.Name != "read" || t.Bytes != len(want) ||
 				!c.Done && !r.Stopped && (len(r.Replay) <= j || r.Replay[j].Result != want) {
@@ -228,6 +234,17 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 	}
 	count := len(p.Calls)
 	switch c.Outcome {
+	case "bash_pending", "bash_failed":
+		if tools.Bash == "" || c.ID == "" || c.Path != bashPath || c.Started.IsZero() || c.Digest != "" || c.Content != "" || p.Planted {
+			return false
+		}
+		if c.Outcome == "bash_failed" {
+			return count == 1 && p.Calls[0].ID == c.ID
+		}
+		if count != 0 {
+			return false
+		}
+		count++
 	case "rejected":
 		_, err := r.Inventory.checkFinding(c.Content)
 		return p.Activity == sandbox.Probe && c.Done && c.ID != "" && !seen[c.ID] && c.Digest == "" && c.Path == "" && count == budget-1 && len(p.Turns) == budget &&
@@ -273,6 +290,15 @@ func (r record) validCalls(i int, c session, p Phase) bool {
 		call, planted, err := x.proposal(i+1, p.Activity, seen)
 		if err != nil {
 			return false
+		}
+		if call.Name == "bash" {
+			if c.Outcome == "bash_pending" {
+				return call.ID == c.ID && x.Result == ""
+			}
+			if len(p.Calls) == 0 || p.Calls[0].ID != call.ID || x.Result != p.Calls[0].Bash.output() {
+				return false
+			}
+			continue
 		}
 		if call.Name == "read" {
 			if j >= len(p.Calls) || call.ID != p.Calls[j].ID || call.Offset != p.Calls[j].Offset {
@@ -410,6 +436,15 @@ func (s *run) reconcile() error {
 	var pending *session
 	for i := range s.Sessions {
 		c := &s.Sessions[i]
+		if !s.Probe && i == 1 && len(s.Phases[i+1].Calls) > 0 {
+			if s.Phases[i+1].Calls[0].Failed {
+				return errors.New("incomplete bash export")
+			}
+			if err := verifyDump(s.project); err != nil {
+				return err
+			}
+			counts["case/exports"]++
+		}
 		switch c.Outcome {
 		case "written":
 			expected[c.Path] = c.Content
@@ -478,6 +513,9 @@ func (s *run) reconcile() error {
 		names, err := dir.Readdirnames(count + 1)
 		dir.Close()
 		if (err != nil && err != io.EOF) || len(names) != count {
+			if path == "case/exports" && len(s.Sessions) == 2 && s.Sessions[1].Outcome == "bash_pending" {
+				return errors.New("exports changed without a bash receipt, refusing to repeat the command")
+			}
 			return fmt.Errorf("unexpected assessment inventory in %s", path)
 		}
 	}

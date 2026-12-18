@@ -3,7 +3,9 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -85,6 +87,23 @@ func TestShortExportStopsJob(t *testing.T) {
 	}
 }
 
+func TestCommandExpired(t *testing.T) {
+	file, err := os.CreateTemp(t.TempDir(), "expired-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 0)
+	defer cancel()
+	cmd := exec.Command("/bin/bash", "--noprofile", "--norc", "-c", "printf unexpected")
+	got, err := RunCommand(ctx, cmd, file, true)
+	if !errors.Is(err, context.DeadlineExceeded) || cmd.Process != nil || got != (CommandPreview{}) {
+		t.Fatalf("expired parent deadline: %+v, %v", got, err)
+	}
+	if _, err := file.Stat(); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("export still open: %v", err)
+	}
+}
+
 func TestCommandExport(t *testing.T) {
 	if !inJobWorker(t) {
 		return
@@ -99,7 +118,7 @@ func TestCommandExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	cmd := shell(`printf '%016383d' 0; printf '\342\202\254'; printf 'tail\n' >&2`)
-	got, err := runCommand(t.Context(), cmd, file, false)
+	got, err := RunCommand(t.Context(), cmd, file, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,17 +133,32 @@ func TestCommandExport(t *testing.T) {
 	if err != nil || string(saved) != prefix+"€tail\n" {
 		t.Fatalf("export damaged: %d bytes, %v", len(saved), err)
 	}
+	if got.Bytes != len(saved) || got.SHA256 != fmt.Sprintf("%x", sha256.Sum256(saved)) {
+		t.Fatal("size and digest must include the complete export")
+	}
 	readOnly, err := os.Open(file.Name())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err = runCommand(t.Context(), shell("printf missing"), readOnly, false)
-	if !errors.Is(err, syscall.EBADF) || got != (commandPreview{}) {
+	got, err = RunCommand(t.Context(), shell("printf missing"), readOnly, false)
+	if !errors.Is(err, syscall.EBADF) || got != (CommandPreview{}) {
 		t.Fatalf("unverified export: %+v, %v", got, err)
 	}
 	// A silent command still needs a successful sync and close.
-	got, err = runCommand(t.Context(), shell(":"), file, false)
-	if !errors.Is(err, os.ErrClosed) || got != (commandPreview{}) {
+	got, err = RunCommand(t.Context(), shell(":"), file, false)
+	if !errors.Is(err, os.ErrClosed) || got != (CommandPreview{}) {
 		t.Fatalf("failed sync or close: %+v, %v", got, err)
+	}
+	failed, err := os.CreateTemp(t.TempDir(), "failed-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd = shell("printf partial; exit 23")
+	got, err = RunCommand(t.Context(), cmd, failed, false)
+	if err == nil || cmd.ProcessState.ExitCode() != 23 || got != (CommandPreview{}) {
+		t.Fatalf("expected nonzero exit without preview: %+v, %v", got, err)
+	}
+	if data, err := os.ReadFile(failed.Name()); err != nil || string(data) != "partial" {
+		t.Fatalf("missing partial export: %q, %v", data, err)
 	}
 }

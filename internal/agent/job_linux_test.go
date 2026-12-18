@@ -7,10 +7,13 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/linkdata/khadga/internal/sandbox"
 )
 
 func TestCommandDeadlines(t *testing.T) {
@@ -21,8 +24,8 @@ func TestCommandDeadlines(t *testing.T) {
 		item, want time.Duration
 		cause      error
 	}{
-		{"ordinary", false, time.Hour, 15 * time.Minute, errCommandTimeout},
-		{"long", true, 12 * time.Hour, 4 * time.Hour, errCommandTimeout},
+		{"ordinary", false, time.Hour, 15 * time.Minute, ErrCommandTimeout},
+		{"long", true, 12 * time.Hour, 4 * time.Hour, ErrCommandTimeout},
 		{"earlier parent", true, 10 * time.Minute, 10 * time.Minute, itemExpired},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,6 +64,12 @@ func (out *jobOutput) Write(p []byte) (int, error) {
 // Isolate the worker's process-wide subreaper flag and process table checks.
 func inJobWorker(t *testing.T) bool {
 	t.Helper()
+	if os.Args[len(os.Args)-1] == "sandbox-job" {
+		if err := sandbox.SelfTest(sandbox.Synthetic, false); err != nil {
+			t.Fatal(err)
+		}
+		return true
+	}
 	if os.Getenv("KHADGA_TEST_JOB_WORKER") == "1" {
 		return true
 	}
@@ -70,7 +79,22 @@ func inJobWorker(t *testing.T) bool {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	worker := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$")
+	filter := "-test.run=^" + t.Name() + "$"
+	if os.Getenv("KHADGA_SANDBOX_TEST") == "1" {
+		project := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(project, "case/exports"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		var output bytes.Buffer
+		if err := sandbox.Run(ctx, sandbox.Config{
+			Project: project, Binary: exe, Activity: sandbox.Synthetic,
+			Args: []string{filter, "--", "sandbox-job"}, Stdout: &output, Stderr: &output,
+		}); err != nil {
+			t.Fatalf("sandboxed job: %v\n%s", err, output.Bytes())
+		}
+		return false
+	}
+	worker := exec.CommandContext(ctx, exe, filter)
 	worker.Dir = t.TempDir()
 	worker.Env = []string{"KHADGA_TEST_JOB_WORKER=1"}
 	if output, err := worker.CombinedOutput(); err != nil {

@@ -2,7 +2,9 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -12,31 +14,38 @@ import (
 	"github.com/linkdata/khadga/internal/limits"
 )
 
-type commandPreview struct {
-	Path, Text string
-	Truncated  bool
+// CommandPreview describes the full export and its bounded text prefix.
+type CommandPreview struct {
+	Path      string `json:"path"`
+	Bytes     int    `json:"bytes"`
+	SHA256    string `json:"sha256"`
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
 }
 
-// runCommand takes ownership of a newly created export in the worker.
+// RunCommand takes ownership of a newly created export in the worker.
 // The caller chooses both the command and the file. A failed job can leave
 // a partial export, but never returns it as a successful tool result.
-func runCommand(ctx context.Context, cmd *exec.Cmd, export *os.File, long bool) (commandPreview, error) {
+func RunCommand(ctx context.Context, cmd *exec.Cmd, export *os.File, long bool) (CommandPreview, error) {
 	ctx, stop := commandContext(ctx, long)
 	defer stop()
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
-	out := &commandOutput{dst: export, cancel: cancel}
+	digest := sha256.New()
+	out := &commandOutput{dst: io.MultiWriter(export, digest), cancel: cancel}
 	cmd.Stdout, cmd.Stderr = out, out
 	err := runJob(ctx, cmd)
 	err = errors.Join(err, export.Sync(), export.Close())
 	if err != nil {
-		return commandPreview{}, err
+		return CommandPreview{}, err
 	}
 	if err := context.Cause(ctx); err != nil { // expired during sync or close
-		return commandPreview{}, err
+		return CommandPreview{}, err
 	}
-	return commandPreview{
-		Path: export.Name(),
+	return CommandPreview{
+		Path:   export.Name(),
+		Bytes:  out.bytes,
+		SHA256: fmt.Sprintf("%x", digest.Sum(nil)),
 		// Replace invalid or split UTF-8 only in the preview.
 		Text:      strings.ToValidUTF8(string(out.text), "?"),
 		Truncated: out.truncated,
@@ -47,6 +56,7 @@ type commandOutput struct {
 	mu        sync.Mutex
 	dst       io.Writer
 	cancel    context.CancelCauseFunc
+	bytes     int
 	text      []byte
 	lines     int
 	truncated bool
@@ -64,6 +74,7 @@ func (out *commandOutput) Write(p []byte) (int, error) {
 		out.cancel(err)
 		return n, err
 	}
+	out.bytes += n
 	// Only a byte beyond the limit counts as truncation. Continue
 	// streaming every chunk to disk after the preview fills up.
 	for _, b := range p {

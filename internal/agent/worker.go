@@ -49,15 +49,27 @@ const readTool = `{
 	}
 }`
 
+const bashTool = `{
+	"type":"function", "name":"bash", "strict":true,
+	"description":"Run the assigned command exactly as given. The result previews the saved output.",
+	"parameters":{
+		"type":"object",
+		"properties":{"command":{"type":"string","enum":[%s]}},
+		"required":["command"],"additionalProperties":false
+	}
+}`
+
 type Model interface {
 	Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error)
 }
 
-// Edit replaces write for the assigned output. A nonempty Source enables reads.
+// Edit replaces write for the assigned output. Source enables reads.
+// Bash grants only the literal command chosen by the trusted runbook.
 type Tools struct {
 	Output, Source string
 	Calls          int
 	Edit           bool
+	Bash           string
 }
 
 type Call struct {
@@ -65,6 +77,7 @@ type Call struct {
 	ID, Name, Path, Content string
 	Old, New                string
 	Offset                  int
+	Command                 string
 }
 
 // Attempt returns on a completed answer, leaving acceptance to the caller.
@@ -88,6 +101,13 @@ func AttemptWithLimits(ctx context.Context, model Model, prompt string, tools To
 	schemas := []jsontext.Value{jsontext.Value(change)}
 	if tools.Source != "" {
 		schemas = append(schemas, jsontext.Value(readTool))
+	}
+	if tools.Bash != "" {
+		command, err := json.Marshal(tools.Bash)
+		if err != nil {
+			return err
+		}
+		schemas = append(schemas, jsontext.Value(fmt.Sprintf(bashTool, command)))
 	}
 	seen := make(map[string]bool)
 	var last Call
@@ -186,7 +206,7 @@ func ValidateBatch(output []jsontext.Value, tools Tools, seen map[string]bool) (
 		if strings.TrimSpace(item.CallID) == "" || len(item.CallID) > 256 || seen[item.CallID] {
 			return nil, errors.New("invalid or duplicate call ID")
 		}
-		if (tools.Edit || tools.Source != "") && len(calls) != 0 {
+		if (tools.Edit || tools.Source != "" || tools.Bash != "") && len(calls) != 0 {
 			return nil, ErrParallel
 		}
 		if len(seen) >= min(tools.Calls, limits.Calls) {
@@ -227,6 +247,15 @@ func ValidateBatch(output []jsontext.Value, tools Tools, seen map[string]bool) (
 				return nil, errors.New("invalid read arguments")
 			}
 			call.Path, call.Offset = args.Path, *args.Offset
+		case "bash":
+			var args struct {
+				Command string `json:"command"`
+			}
+			if tools.Bash == "" || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil ||
+				args.Command != tools.Bash {
+				return nil, errors.New("invalid bash arguments")
+			}
+			call.Command = tools.Bash
 		default:
 			return nil, errors.New("unknown tool")
 		}

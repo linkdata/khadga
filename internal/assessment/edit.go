@@ -48,6 +48,9 @@ func readTurn(tools agent.Tools, turn int) bool {
 var errToolOrder = errors.New("unexpected tool order")
 
 func validTurn(tools agent.Tools, c agent.Call) bool {
+	if tools.Bash != "" {
+		return c.Turn == 1 && c.Name == "bash" || c.Turn == 2 && c.Name == "write"
+	}
 	if tools.Edit && c.Offset != 0 {
 		return false
 	}

@@ -134,7 +134,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatalf("failed to resume saved intent: %v", err)
 		}
 		repaired, err := os.ReadFile(path)
-		if err != nil || bytes.Count(repaired, []byte(`"role":"injection"`)) != 2 || bytes.Count(repaired, []byte(`"role":"call"`)) != 7 {
+		if err != nil || bytes.Count(repaired, []byte(`"role":"injection"`)) != 2 || bytes.Count(repaired, []byte(`"role":"call"`)) != 8 {
 			t.Fatal("failed to restore the missing suffix exactly once")
 		}
 	})
@@ -171,6 +171,82 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatal("missing or duplicate events")
 		}
 	})
+	t.Run("shell export already exists", func(t *testing.T) {
+		root := privateRoot(t)
+		path := filepath.Join(root, "project", bashPath)
+		monitor := monitorFunc(func(line []byte) (int, error) {
+			if bytes.Contains(line, []byte(`"call bash`)) {
+				return len(line), os.WriteFile(path, []byte("prior"), 0600)
+			}
+			return len(line), nil
+		})
+		got, err := Run(t.Context(), root, guest, cfg, Options{Monitor: monitor})
+		if err == nil || got.Outcome != "INCOMPLETE" || len(got.Phases) != 3 || len(got.Phases[2].Calls) != 1 {
+			t.Fatal("expected a failed command and no coverage write")
+		}
+		call := got.Phases[2].Calls[0]
+		if !call.Failed || call.Bash == nil || call.Bash.Failure != "output already exists" || call.Bash.ExitCode != -1 || call.Bash.Text != "" {
+			t.Fatalf("unexpected failure receipt: %+v", call)
+		}
+		if _, err := resume(root); err == nil || readProject(t, root, "project/"+bashPath) != "prior" {
+			t.Fatal("repeated command or overwrote an unexpected file")
+		}
+	})
+	t.Run("changed shell intent", func(t *testing.T) {
+		root := start(t, `"call bash`)
+		checkpointFile(t, root, func(r *record) {
+			call := &r.Replay[0].Output[0]
+			*call = bytes.Replace(*call, []byte(bashCommand), []byte(bashCommand+" -N 16"), 1)
+		})
+		if _, err := resume(root); err == nil {
+			t.Fatal("resumed a changed command")
+		}
+		if _, err := os.Lstat(filepath.Join(root, "project", bashPath)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("ran an unverified command")
+		}
+	})
+	for _, change := range []string{"partial shell export", "changed export tail", "changed shell replay", "forged shell preview"} {
+		t.Run(change, func(t *testing.T) {
+			label := `| session 2 | analysis | turn 1] "tool"`
+			if change == "partial shell export" {
+				label = `"call bash`
+			}
+			root := start(t, label)
+			project := filepath.Join(root, "project")
+			path := filepath.Join(project, bashPath)
+			switch change {
+			case "partial shell export":
+				if err := os.WriteFile(path, []byte("partial"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "changed export tail":
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				data[len(data)-2] ^= 1
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "changed shell replay", "forged shell preview":
+				checkpointFile(t, root, func(r *record) {
+					preview := *r.Phases[2].Calls[0].Bash
+					preview.Text = "X" + preview.Text[1:]
+					r.Replay[0].Result = preview.output()
+					if change == "forged shell preview" {
+						r.Phases[2].Calls[0].Bash = &preview
+					}
+				})
+			}
+			before := readProject(t, project, bashPath)
+			if m, err := resume(root); err == nil || m.Outcome != "INCOMPLETE" || readProject(t, project, bashPath) != before {
+				t.Fatalf("accepted or rewrote %s: %v, %s", change, err, m.Outcome)
+			}
+			if _, err := os.Lstat(filepath.Join(project, marker)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("released with an unverified command result")
+			}
+		})
+	}
 	t.Run("lost edit receipt", func(t *testing.T) {
 		root := start(t, `"call edit`)
 		before := checkpointFile(t, root, nil)
@@ -360,7 +436,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 			t.Fatal("replayed sessions or logged a clean resume as interrupted")
 		}
 	})
-	for _, file := range []string{reportPath, reviewPath, manifestPath, coveragePath, "case-brief.md", "evidence/mem.raw", "report/extra"} {
+	for _, file := range []string{reportPath, reviewPath, manifestPath, coveragePath, bashPath, "case-brief.md", "evidence/mem.raw", "report/extra"} {
 		t.Run(file, func(t *testing.T) {
 			root := start(t, "")
 			path := filepath.Join(root, "project", file)

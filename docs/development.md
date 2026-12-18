@@ -104,7 +104,8 @@ A batch that would exceed the remaining call budget fails before any call
 runs. The stub counts serialized request bytes, including tools and replay,
 against 80% of a 64 KiB context.
 The [six-session assessment](go-assessment.md#practice-assessment-checks)
-permits one successful change per session. The fix session offers only
+allows one submission per session. The coverage retry also requires one
+command before submission. The fix session offers only
 `read` and `edit`. It allows two read/edit pairs under one deadline.
 The [export check](go-assessment.md#check-export-coverage) allows two reads
 and one write per analysis attempt. One correction shares the original
@@ -117,9 +118,29 @@ Case expiry pauses the run. Use `synthetic -no-case-deadline` on a new run
 or add the flag to `synthetic -resume DIR` to disable only the case clock.
 The choice persists. An expired item gets no extra time.
 
-The tests use Go's controlled clock and fixed shell commands. Command output
-streams in full to a scratch export. The preview identifies the saved path
-and flags truncation. The model still has no shell access.
+### Bounded Bash exercise
+
+The [guest retry](../internal/assessment/bash.go) grants one literal command
+to inspect the generated disk from the start of `AUDIT.LOG`.
+
+```sh
+/usr/bin/od -Ax -tx1z -v -j 4096 evidence/disk.img
+```
+
+The worker and supervisor validate the complete call before execution.
+The worker waits for the recorded intent, creates `case/exports/audit.hex`
+exclusively and runs the trusted command via Bash without startup files.
+The model cannot choose a different command, output path or deadline.
+The [job runner](../internal/agent/job_linux.go) terminates the process
+group, drains pipes and reaps children on exit or cancellation.
+
+The worker streams combined stdout and stderr to disk and hashes the
+full stream. The provisional preview limits leave the saved output
+uncapped. The supervisor checks the returned preview and digest against
+the generated disk, then reopens and hashes the full export after the
+worker exits. The [restart tests](../internal/assessment/recovery_test.go)
+cover a changed command, a forged preview, an incomplete export and
+changes beyond the preview. Only a verified receipt can be replayed.
 
 ## Linux sandbox
 
@@ -183,8 +204,8 @@ The full suite uses
 temporary projects, local sockets and fixed Bash commands to check both
 file tools and shell writes. It also tests forged events, manifest protection, symlink swaps,
 network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
-the namespace and socket tests are skipped. Live cases, model-directed shell
-commands and live report release are still outside the scope of this build.
+the namespace and socket tests are skipped. General shell access, live
+cases and live report release remain outside the scope of this build.
 
 ## Generated image tests
 
