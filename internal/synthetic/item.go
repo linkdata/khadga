@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/responses"
 )
 
@@ -23,7 +24,8 @@ const (
 )
 
 type Options struct {
-	Omit, Resume bool
+	Omit, Resume, NoCaseDeadline bool
+	heavy                        bool // reserved for trusted synthetic fixtures
 }
 
 type Result struct {
@@ -88,7 +90,9 @@ func (s *session) render() error {
 func (s *session) finish(status, reason string, cause error) error {
 	s.Status, s.Reason = status, reason
 	if status != accepted {
-		s.Accepted = ""
+		if status != paused || s.Release == nil {
+			s.Accepted = ""
+		}
 		if s.Release != nil {
 			s.Release.reset()
 		}
@@ -108,20 +112,29 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 			return true, err
 		}
 	}
-	if s.Status == stopped {
+	if s.Status == stopped || (s.Status == paused && s.Reason == errCaseDeadline.Error() && !s.CaseDeadline.IsZero()) {
 		return true, errors.Join(errors.New(s.Reason), s.render())
+	}
+	if ctx.Err() != nil && s.Status != accepted && s.Status != blocked {
+		return true, s.interrupt(ctx)
 	}
 	actual, err := w.inspect(ctx)
 	switch {
+	case ctx.Err() != nil && s.Status != accepted && s.Status != blocked:
+		return true, s.interrupt(ctx)
 	case ctx.Err() != nil:
 		return true, errors.Join(ctx.Err(), s.removeMarker())
 	case errors.Is(err, errIsolation):
 		return true, s.finish(stopped, "sandbox failure", err)
 	case err != nil:
 		return true, s.finish(stopped, "invalid export inventory", err)
-	case s.Status == accepted && actual != s.Accepted:
+	case s.Accepted != "" && actual != s.Accepted:
 		const reason = "accepted export missing or changed"
 		return true, s.finish(stopped, reason, errors.New(reason))
+	case s.Status == paused && s.Accepted != "":
+		// The interruption occurred in a report phase. Preserve the
+		// verified item and the review slots already spent.
+		return true, s.finish(accepted, "", nil)
 	case s.Status == accepted:
 		return true, errors.Join(s.reconcileReport(), s.render())
 	case len(s.Calls) != 0:
@@ -132,47 +145,50 @@ func (s *session) reconcile(ctx context.Context, w workers) (bool, error) {
 		return true, s.finish(stopped, reason, errors.New(reason))
 	case s.Status == blocked:
 		return true, s.render()
-	case !time.Now().Before(s.Deadline):
-		return true, s.finish(blocked, "item deadline expired", nil)
-	case s.Attempts == 2:
+	case s.Attempts == limits.Attempts:
 		return true, s.finish(blocked, "last attempt interrupted", nil)
 	}
 	return false, nil
 }
 
 func (s *session) run(ctx context.Context, w workers) error {
+	// Recheck completed items even when the original work budget has
+	// expired. Reconciliation cannot re-run an accepted write.
+	if s.Status != accepted && s.Status != blocked && s.Status != stopped {
+		var cancel context.CancelFunc
+		if s.Accepted != "" {
+			ctx, cancel = s.caseContext(ctx)
+		} else {
+			ctx, cancel = s.itemContext(ctx)
+		}
+		defer cancel()
+	}
 	if done, err := s.reconcile(ctx, w); done {
 		return err
 	}
-	ctx, cancel := context.WithDeadline(ctx, s.Deadline)
-	defer cancel()
 	task := prompt
 	if s.Attempts != 0 {
 		task += "\nPrevious attempt interrupted before writing. Complete the missing export."
 	}
 	for {
+		if ctx.Err() != nil {
+			return s.interrupt(ctx)
+		}
 		s.Status, s.Reason = running, ""
 		s.Attempts++
 		if err := s.save(); err != nil {
 			return err
 		}
 		err := w.attempt(ctx, task)
+		if ctx.Err() != nil {
+			return s.interrupt(ctx)
+		}
 		if errors.Is(err, errIsolation) {
 			return s.finish(stopped, "sandbox failure", err)
 		}
-		var actual string
-		var check error
-		if ctx.Err() == nil {
-			actual, check = w.inspect(ctx)
-		}
+		actual, check := w.inspect(ctx)
 		if ctx.Err() != nil {
-			if len(s.Calls) != 0 {
-				return s.finish(paused, "unverified write", ctx.Err())
-			}
-			if !time.Now().Before(s.Deadline) {
-				return s.finish(blocked, "item deadline expired", nil)
-			}
-			return s.finish(paused, "interrupted", ctx.Err())
+			return s.interrupt(ctx)
 		}
 		if errors.Is(check, errIsolation) {
 			return s.finish(stopped, "sandbox failure", check)
@@ -180,11 +196,16 @@ func (s *session) run(ctx context.Context, w workers) error {
 		if check != nil {
 			return s.finish(stopped, "invalid export inventory", errors.Join(err, check))
 		}
+		failure := classifyAttempt(err).cause
 		if len(s.Calls) != 0 {
 			c := s.Calls[0]
-			if err != nil || ctx.Err() != nil || c.Outcome != "written" ||
+			if err != nil || c.Outcome != "written" ||
 				actual != c.Digest || actual != digest([]byte(expected)) {
-				return s.finish(paused, "unverified write", errors.Join(err, ctx.Err(), errors.New("unverified "+outputPath)))
+				reason := "unverified write"
+				if failure != nil {
+					reason += ": " + failure.Error()
+				}
+				return s.finish(paused, reason, errors.Join(err, errors.New("unverified "+outputPath)))
 			}
 			s.Accepted = actual
 			return s.finish(accepted, "", nil)
@@ -192,23 +213,17 @@ func (s *session) run(ctx context.Context, w workers) error {
 		if actual != "" {
 			return s.finish(stopped, "unexpected export", errors.New("unexpected "+outputPath))
 		}
-		if !time.Now().Before(s.Deadline) {
-			return s.finish(blocked, "item deadline expired", nil)
-		}
-		if errors.Is(err, responses.ErrUnavailable) {
-			return s.finish(paused, "model unavailable", err)
+		if errors.Is(failure, responses.ErrUnavailable) {
+			return s.finish(paused, failure.Error(), err)
 		}
 		// Keep untrusted stream data out of prompts and progress.
 		reason := "missing " + outputPath
-		switch {
-		case errors.Is(err, responses.ErrFirstOutput):
-			reason = responses.ErrFirstOutput.Error()
-		case errors.Is(err, responses.ErrInactivity):
-			reason = responses.ErrInactivity.Error()
-		case err != nil:
+		if failure != nil {
+			reason = failure.Error()
+		} else if err != nil {
 			reason = "invalid model response"
 		}
-		if s.Attempts == 2 {
+		if s.Attempts == limits.Attempts {
 			return s.finish(blocked, reason, nil)
 		}
 		task = prompt + "\nPrevious attempt failed: " + reason + ". Correct this."
@@ -219,7 +234,7 @@ func (s *session) run(ctx context.Context, w workers) error {
 // command to run. The acknowledgement follows the durable record.
 func (s *session) intent(id, hash string, turn int) error {
 	_, err := hex.DecodeString(hash)
-	if len(s.Calls) != 0 || err != nil || len(hash) != 64 || strings.TrimSpace(id) == "" || len(id) > 256 || turn < 1 || turn > 32 {
+	if len(s.Calls) != 0 || err != nil || len(hash) != 64 || strings.TrimSpace(id) == "" || len(id) > 256 || turn < 1 || turn > limits.Turns {
 		return errors.New("invalid or duplicate write intent")
 	}
 	s.Calls = []Call{{

@@ -59,6 +59,37 @@ An uncertain write leaves the run `PAUSED` for inspection, even if the file
 looks complete. A changed or missing accepted export invalidates acceptance
 and leaves the run `STOPPED`. Neither condition triggers another write.
 
+## Execution limits
+
+The supervisor records the effective limits and absolute deadlines in
+`run.json`. The earliest deadline wins. One corrective retry gets fresh
+turn and call budgets and shares the original item and case deadlines.
+
+| Scope | Synthetic default |
+|---|---|
+| Model request | 30 seconds to connect, 60 minutes to first output, 10 minutes of inactivity thereafter |
+| Stream | 1 MiB per event, 16 MiB per response, including framing and keepalives |
+| Attempt | 32 turns, 64 tool calls, stop after 3 identical calls with unchanged results |
+| Command | 15 minutes, or 4 hours for a designated long job |
+| Command preview | First 16 KiB or 200 lines, whichever comes first |
+| Item | 4 hours, or 12 hours for a heavy item |
+| Case | 48 hours including review and fixes |
+
+Headers and keepalives do not refresh the output clock. During a tool call,
+the stream clock stops while the item and case clocks keep running.
+A batch that would exceed the remaining call budget fails before any call
+runs. The stub counts serialized request bytes, including tools and replay,
+against 80% of a 64 KiB context.
+This is a test convention. Live token counting remains unimplemented.
+
+Case expiry pauses the run. Use `synthetic -no-case-deadline` on a new run
+or add the flag to `synthetic -resume DIR` to disable only the case clock.
+The choice persists. An expired item gets no extra time.
+
+The tests use Go's controlled clock and fixed shell commands. Command output
+streams in full to a scratch export. The preview identifies the saved path
+and flags truncation. The model still has no shell access.
+
 ## Linux sandbox
 
 The supervisor launches the same binary under bubblewrap for every attempt
@@ -120,6 +151,13 @@ records the decision in `run.json` before writing the marker. Its single
 line holds the UTC date, release outcome and forensic verdict separated
 by tabs. On restart, a valid decision can restore a missing marker. Changes
 to reviewed inputs revoke approval and require fresh review.
+
+The supervisor reserves each review or fix in the private record before
+launch. A failed first review allows one fix and one fresh review. A failed
+second review leaves the report `INCOMPLETE` without a marker. Restarting
+the supervisor cannot grant another correction cycle. A restart after
+approval rechecks the reviewed inputs and preserves the original release
+date if the decision was already recorded.
 
 The full suite above includes a Linux integration test with separate review
 and finalization workers. Run just that test with

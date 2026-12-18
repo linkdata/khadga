@@ -1,6 +1,7 @@
 package synthetic
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,7 +56,7 @@ func reportSession(t *testing.T, failedPlugin bool, disclosures ...gap) *session
 
 func approve(t *testing.T, s *session) {
 	t.Helper()
-	err := s.reviewReport(func() error {
+	err := s.reviewReport(t.Context(), func(context.Context) error {
 		return replaceFile(s.base, "review.md", []byte("PASS\n"))
 	})
 	if err != nil {
@@ -64,7 +65,7 @@ func approve(t *testing.T, s *session) {
 	missing(t, filepath.Join(s.root.Name(), "project"), markerPath)
 }
 
-func verifyFixture() error { return nil }
+func verifyFixture(context.Context) error { return nil }
 
 func assertIncomplete(t *testing.T, root string) {
 	t.Helper()
@@ -91,10 +92,10 @@ func TestReportRelease(t *testing.T) {
 			root := s.root.Name()
 			project := filepath.Join(root, "project")
 			if tc.outcome == "INCOMPLETE" {
-				if err := s.reviewReport(verifyFixture); err == nil || !strings.Contains(err.Error(), "missing gap") {
+				if err := s.reviewReport(t.Context(), verifyFixture); err == nil || !strings.Contains(err.Error(), "missing gap") {
 					t.Fatalf("review without required gap: %v", err)
 				}
-				if err := s.finalizeReport(reportTime, verifyFixture); err == nil {
+				if err := s.finalizeReport(t.Context(), reportTime, verifyFixture); err == nil {
 					t.Fatal("released despite omitted gap")
 				}
 				assertIncomplete(t, root)
@@ -108,7 +109,7 @@ func TestReportRelease(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(project, markerPath), []byte("forged\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			if err := s.finalizeReport(reportTime, func() error {
+			if err := s.finalizeReport(t.Context(), reportTime, func(context.Context) error {
 				missing(t, project, markerPath)
 				if saved(t, root).Release.Outcome != incomplete {
 					t.Fatal("recorded release before final verification")
@@ -168,9 +169,9 @@ func TestDisclosedGapCannotOverrideMandatoryFailure(t *testing.T) {
 				replace(outputPath, changed)
 				replace(hashPath, digest([]byte(changed))+"  "+outputPath+"\n")
 			case "manifest":
-				verify = func() error { replace(hashPath, "forged"); return nil }
+				verify = func(context.Context) error { replace(hashPath, "forged"); return nil }
 			case "verifier":
-				verify = func() error { return errors.New("hash check failed") }
+				verify = func(context.Context) error { return errors.New("hash check failed") }
 			case "coverage":
 				s.Release.Checks.Results["coverage"] = checkResult{Status: blocked, Reason: pluginGap().Cause}
 			case "no review":
@@ -182,7 +183,7 @@ func TestDisclosedGapCannotOverrideMandatoryFailure(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if err := s.finalizeReport(reportTime, verify); err == nil {
+			if err := s.finalizeReport(t.Context(), reportTime, verify); err == nil {
 				t.Fatal("released despite mandatory failure")
 			}
 			assertIncomplete(t, root)
@@ -199,7 +200,7 @@ func TestFreshReviewRequired(t *testing.T) {
 			rewrite := func(verdict string) { writeReport(t, project, verdict, pluginGap()) }
 			verify := verifyFixture
 			if change == "during review" {
-				if err := s.reviewReport(func() error {
+				if err := s.reviewReport(t.Context(), func(context.Context) error {
 					rewrite("Changed")
 					return replaceFile(s.base, "review.md", []byte("PASS\n"))
 				}); err == nil {
@@ -211,7 +212,7 @@ func TestFreshReviewRequired(t *testing.T) {
 				case "after review":
 					rewrite("Changed")
 				case "during verification":
-					verify = func() error { rewrite("Changed"); return nil }
+					verify = func(context.Context) error { rewrite("Changed"); return nil }
 				case "private checks":
 					// Still a valid N/A, but the reviewed record has changed.
 					s.Release.Checks.Results["memory"] = checkResult{notApplicable, "not collected"}
@@ -220,25 +221,30 @@ func TestFreshReviewRequired(t *testing.T) {
 					changed.Resolution = "obtain another log"
 					writeReport(t, project, "Inconclusive", changed)
 				case "reopen":
-					if err := s.finalizeReport(reportTime, verify); err != nil {
+					if err := s.finalizeReport(t.Context(), reportTime, verify); err != nil {
 						t.Fatal(err)
 					}
-					if err := s.beginReport(s.Release.Checks); err != nil {
+					if err := s.beginFix(); err != nil {
 						t.Fatal(err)
 					}
 					assertIncomplete(t, root)
 				}
 			}
-			if err := s.finalizeReport(reportTime, verify); err == nil {
+			if err := s.finalizeReport(t.Context(), reportTime, verify); err == nil {
 				t.Fatal("released without fresh review")
 			}
 			assertIncomplete(t, root)
+			if s.Release.Stage == firstReview {
+				if err := s.beginFix(); err != nil {
+					t.Fatal(err)
+				}
+			}
 			rewrite("Inconclusive")
-			if err := s.finalizeReport(reportTime, verifyFixture); err == nil {
+			if err := s.finalizeReport(t.Context(), reportTime, verifyFixture); err == nil {
 				t.Fatal("restoring old report bytes revived stale review")
 			}
 			approve(t, s)
-			if err := s.finalizeReport(reportTime, verifyFixture); err != nil {
+			if err := s.finalizeReport(t.Context(), reportTime, verifyFixture); err != nil {
 				t.Fatal(err)
 			}
 			contents(t, project, markerPath, "2026-04-04\tCOMPLETE_WITH_LIMITATIONS\tInconclusive\n")
@@ -253,7 +259,7 @@ func TestRestartRevokesChangedRelease(t *testing.T) {
 			root := s.root.Name()
 			project := filepath.Join(root, "project")
 			approve(t, s)
-			if err := s.finalizeReport(reportTime, verifyFixture); err != nil {
+			if err := s.finalizeReport(t.Context(), reportTime, verifyFixture); err != nil {
 				t.Fatal(err)
 			}
 			var original []byte
@@ -304,14 +310,14 @@ func TestRestartRevokesChangedRelease(t *testing.T) {
 }
 
 func TestReviewCannotWaiveChecks(t *testing.T) {
-	s := reportSession(t, true, pluginGap())
-	root := s.root.Name()
 	for _, response := range []string{"", "FAIL\n", "PASS\ncoverage=N/A\n", "COMPLETE\n"} {
+		s := reportSession(t, true, pluginGap())
+		root := s.root.Name()
 		// If a worker returns without writing, an earlier PASS cannot be reused.
 		if err := replaceFile(s.base, "review.md", []byte("PASS\n")); err != nil {
 			t.Fatal(err)
 		}
-		err := s.reviewReport(func() error {
+		err := s.reviewReport(t.Context(), func(context.Context) error {
 			if response == "" {
 				return nil
 			}

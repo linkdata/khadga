@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
 
 const (
@@ -73,7 +75,7 @@ func ServeRelay(ctx context.Context) (func(), error) {
 }
 
 func serveRelay(ctx context.Context, listener net.Listener, network, address string, cleanup func()) func() {
-	dialer := net.Dialer{Timeout: 30 * time.Second}
+	dialer := net.Dialer{Timeout: limits.Connection}
 	transport := &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return dialer.DialContext(ctx, network, address)

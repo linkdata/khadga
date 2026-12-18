@@ -9,11 +9,13 @@ import (
 	"fmt"
 	"io"
 	"strings"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
 
-const (
-	maxEventBytes  = 1 << 20
-	maxStreamBytes = 16 << 20
+var (
+	ErrEventLimit  = errors.New("SSE event size limit exceeded")
+	ErrStreamLimit = errors.New("model stream size limit exceeded")
 )
 
 type streamEvent struct {
@@ -25,6 +27,9 @@ type streamEvent struct {
 	Item      streamItem `json:"item"`
 	Delta     *string    `json:"delta"`
 	Arguments *string    `json:"arguments"`
+	Text      string     `json:"text"`
+	Refusal   string     `json:"refusal"`
+	Part      textPart   `json:"part"`
 	Response  struct {
 		ID         string           `json:"id"`
 		Status     string           `json:"status"`
@@ -34,13 +39,37 @@ type streamEvent struct {
 	} `json:"response"`
 }
 
+type textPart struct {
+	Text    string `json:"text"`
+	Refusal string `json:"refusal"`
+}
+
 type streamItem struct {
-	ID        string `json:"id"`
-	Type      string `json:"type"`
-	Status    string `json:"status"`
-	CallID    string `json:"call_id"`
-	Name      string `json:"name"`
-	Arguments string `json:"arguments"`
+	ID        string     `json:"id"`
+	Type      string     `json:"type"`
+	Status    string     `json:"status"`
+	CallID    string     `json:"call_id"`
+	Name      string     `json:"name"`
+	Arguments string     `json:"arguments"`
+	Content   []textPart `json:"content"`
+	Summary   []textPart `json:"summary"`
+	Encrypted string     `json:"encrypted_content"`
+}
+
+// Text, reasoning and tool-call identifiers count as model output.
+// A bare item ID or status does not refresh the timer.
+func (item streamItem) meaningful() bool {
+	if item.Type == "function_call" {
+		return item.CallID != "" || item.Name != "" || item.Arguments != ""
+	}
+	for _, parts := range [][]textPart{item.Content, item.Summary} {
+		for _, part := range parts {
+			if part != (textPart{}) {
+				return true
+			}
+		}
+	}
+	return item.Encrypted != ""
 }
 
 // Count wire bytes, including comments and framing. Only a blank line
@@ -53,8 +82,8 @@ func nextEvent(r *bufio.Reader) (streamEvent, error) {
 	for {
 		line, err := r.ReadSlice('\n')
 		size += len(line)
-		if err == bufio.ErrBufferFull || size > maxEventBytes {
-			return e, errors.New("SSE event exceeds 1 MiB")
+		if err == bufio.ErrBufferFull || size > limits.EventBytes {
+			return e, ErrEventLimit
 		}
 		if err != nil {
 			return e, err
@@ -91,14 +120,14 @@ func nextEvent(r *bufio.Reader) (streamEvent, error) {
 // Keep deltas provisional. Only the complete response is eligible for
 // replay or dispatch, and it must agree with every streamed call.
 func readStream(r io.Reader, progress func()) ([]jsontext.Value, error) {
-	body := &io.LimitedReader{R: r, N: maxStreamBytes}
-	reader := bufio.NewReaderSize(body, maxEventBytes)
+	body := &io.LimitedReader{R: r, N: limits.StreamBytes}
+	reader := bufio.NewReaderSize(body, limits.EventBytes)
 	items := make(map[int]*partialItem)
 	var responseID string
 	for {
 		e, err := nextEvent(reader)
 		if err == io.EOF && body.N == 0 {
-			return nil, errors.New("response exceeds 16 MiB")
+			return nil, ErrStreamLimit
 		}
 		if err != nil {
 			return nil, fmt.Errorf("stream ended before response.completed: %w", err)
@@ -113,6 +142,8 @@ func readStream(r io.Reader, progress func()) ([]jsontext.Value, error) {
 		case "ping", "response.created", "response.in_progress", "response.queued":
 			continue
 		case "response.completed":
+			// Synchronize with a timer that may have just fired before
+			// accepting a terminal event arriving at the deadline.
 			if progress != nil {
 				progress()
 			}
@@ -225,9 +256,9 @@ func (p *partialItem) consume(e streamEvent) (bool, error) {
 		}
 		p.item.Type = e.Item.Type
 		p.args.WriteString(e.Item.Arguments)
-		return p.item.Type == "function_call", nil
+		return e.Item.meaningful(), nil
 	case "response.output_item.done":
-		return true, p.complete(e.Item)
+		return e.Item.meaningful(), p.complete(e.Item)
 	case "response.content_part.added", "response.content_part.done", "response.refusal.delta", "response.refusal.done",
 		"response.output_text.delta", "response.output_text.done", "response.reasoning_text.delta", "response.reasoning_text.done",
 		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
@@ -239,7 +270,10 @@ func (p *partialItem) consume(e streamEvent) (bool, error) {
 		if !bind(&p.item.Type, kind) || strings.HasSuffix(e.Type, ".delta") != (e.Delta != nil) {
 			return false, errors.New("invalid text event")
 		}
-		return e.Delta != nil && *e.Delta != "", nil
+		if e.Delta != nil {
+			return *e.Delta != "", nil
+		}
+		return e.Text != "" || e.Refusal != "" || e.Part != (textPart{}), nil
 	case "response.function_call_arguments.delta", "response.function_call_arguments.done":
 		if p.argsDone || !bind(&p.item.Type, "function_call") {
 			return false, errors.New("unexpected arguments")

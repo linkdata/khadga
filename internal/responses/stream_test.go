@@ -1,6 +1,8 @@
 package responses
 
 import (
+	"errors"
+	"io"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -79,18 +81,26 @@ func TestReadStreamRejectsInvalidTurn(t *testing.T) {
 }
 
 func TestReadStreamByteLimits(t *testing.T) {
+	const oneMiB = 1 << 20
 	comment := func(size int) string { return ":" + strings.Repeat("x", size-3) + "\n\n" }
 	final := completedEvent(streamCall)
-	block := comment(maxEventBytes)
-	for _, over := range []int{0, 1} {
-		check := func(kind, wire string) {
+	prefix := strings.Repeat(comment(oneMiB), 15)
+	for _, delta := range []int{-1, 0, 1} {
+		check := func(wire io.Reader, limit error) {
 			t.Helper()
-			got, err := readStream(strings.NewReader(wire), nil)
-			if over == 0 && err != nil || over == 1 && (got != nil || err == nil) {
-				t.Fatalf("%s, %d bytes over: got %s, error %v", kind, over, got, err)
+			got, err := readStream(wire, nil)
+			if delta <= 0 {
+				if err != nil || len(got) != 1 || string(got[0]) != streamCall {
+					t.Fatalf("%v at offset %d: got %d items, %v", limit, delta, len(got), err)
+				}
+			} else if !errors.Is(err, limit) || got != nil {
+				t.Fatalf("got %d items and %v, want no items and %v", len(got), err, limit)
 			}
 		}
-		check("event", comment(maxEventBytes+over)+final)
-		check("response", strings.Repeat(block, maxStreamBytes/maxEventBytes-1)+comment(maxEventBytes-len(final)+over)+final)
+		// In the first stream, padding shares an event with the completed
+		// call. In the second, each comment occupies a separate event.
+		pad := oneMiB - len(final) + delta
+		check(strings.NewReader(":"+strings.Repeat("x", pad-2)+"\n"+final), ErrEventLimit)
+		check(io.MultiReader(strings.NewReader(prefix), strings.NewReader(comment(pad)+final)), ErrStreamLimit)
 	}
 }

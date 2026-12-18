@@ -2,6 +2,7 @@ package synthetic
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,7 +43,7 @@ func TestSandboxRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	var checks []sandbox.Activity
-	run := func(activity sandbox.Activity) error {
+	run := func(ctx context.Context, activity sandbox.Activity) error {
 		var output bytes.Buffer
 		err := sandbox.Run(ctx, sandbox.Config{
 			Project: project, Activity: activity, Binary: binary,
@@ -56,10 +57,10 @@ func TestSandboxRelease(t *testing.T) {
 		checks = append(checks, activity)
 		return nil
 	}
-	if err := s.reviewReport(func() error { return run(sandbox.Review) }); err != nil {
+	if err := s.reviewCycle(ctx, func(ctx context.Context) error { return run(ctx, sandbox.Review) }, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.finalizeReport(time.Now(), func() error { return run(sandbox.Finalize) }); err != nil {
+	if err := s.finalizeReport(ctx, time.Now(), func(ctx context.Context) error { return run(ctx, sandbox.Finalize) }); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(checks, []sandbox.Activity{sandbox.Review, sandbox.Finalize}) {

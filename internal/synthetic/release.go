@@ -1,6 +1,7 @@
 package synthetic
 
 import (
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -12,12 +13,18 @@ import (
 const (
 	marker   = "REPORT_DONE"
 	manifest = "cited-files.sha256"
+
+	draftStage  = "draft"
+	firstReview = "first_review"
+	fixStage    = "fix"
+	finalReview = "final_review"
 )
 
 // The synthetic report fixture is separate from the S.1 item. An accepted
 // export is a prerequisite, never approval of a report citing that export.
 type releaseRecord struct {
 	Checks   assessment `json:"checks"`
+	Stage    string     `json:"stage"`
 	Reviewed string     `json:"reviewed_sha256,omitempty"`
 	Outcome  string     `json:"outcome"`
 	Date     string     `json:"date,omitempty"`
@@ -25,8 +32,14 @@ type releaseRecord struct {
 }
 
 func (r *releaseRecord) reset() {
-	*r = releaseRecord{Checks: r.Checks, Outcome: incomplete}
+	// Input changes revoke approval without rewinding the review cycle.
+	r.Reviewed, r.Outcome, r.Date, r.Verdict = "", incomplete, "", ""
 }
+
+var (
+	errReviewLimit  = errors.New("independent review limit reached")
+	errReviewFailed = errors.New("independent review did not pass")
+)
 
 func (s *session) removeMarker() error {
 	err := syscall.Unlinkat(int(s.base.Fd()), marker)
@@ -60,12 +73,27 @@ func (s *session) reportDir(create bool) (*os.File, error) {
 }
 
 func (s *session) beginReport(checks assessment) error {
-	s.Release = &releaseRecord{Checks: checks}
-	if err := s.invalidateReport(nil); err != nil {
-		return err
-	}
 	if s.Status != accepted {
 		return errors.New("report requires accepted synthetic work")
+	}
+	if s.Release != nil {
+		return errReviewLimit
+	}
+	s.Release = &releaseRecord{Stage: draftStage, Checks: checks}
+	return s.prepareWriter()
+}
+
+func (s *session) beginFix() error {
+	if s.Status != accepted || s.Release == nil || s.Release.Stage != firstReview {
+		return errReviewLimit
+	}
+	s.Release.Stage = fixStage
+	return s.prepareWriter()
+}
+
+func (s *session) prepareWriter() error {
+	if err := s.invalidateReport(nil); err != nil {
+		return err
 	}
 	dir, err := s.reportDir(true)
 	if err != nil {
@@ -115,12 +143,18 @@ func (s *session) checkReport() (releaseCheck, error) {
 
 // The supervisor starts a fresh reviewer for the synthetic report. No
 // pre-existing review file or worker-supplied digest can grant approval.
-func (s *session) reviewReport(review func() error) error {
+func (s *session) reviewReport(ctx context.Context, review func(context.Context) error) error {
 	if s.Release == nil {
 		return errors.Join(errors.New("no report"), s.removeMarker())
 	}
-	if err := s.invalidateReport(nil); err != nil {
-		return err
+	var stage string
+	switch s.Release.Stage {
+	case draftStage:
+		stage = firstReview
+	case fixStage:
+		stage = finalReview
+	default:
+		return errReviewLimit
 	}
 	if review == nil {
 		return errors.New("missing independent reviewer")
@@ -132,7 +166,13 @@ func (s *session) reviewReport(review func() error) error {
 	if err := replaceFile(s.base, "review.md", nil); err != nil {
 		return err
 	}
-	if err := review(); err != nil {
+	// Reserve the session before launching it. An interruption or restart
+	// cannot grant a third review.
+	s.Release.Stage = stage
+	if err := s.invalidateReport(nil); err != nil {
+		return err
+	}
+	if err := s.reportPhase(ctx, review); err != nil {
 		return err
 	}
 	after, err := s.checkReport()
@@ -153,9 +193,55 @@ func (s *session) reviewReport(review func() error) error {
 func (s *session) reviewPassed() error {
 	result, err := readFile(s.base, "review.md", 64)
 	if err != nil || string(result) != "PASS\n" {
-		return errors.Join(errors.New("independent review did not pass"), err)
+		return errors.Join(errReviewFailed, err)
 	}
 	return nil
+}
+
+// Each phase receives a fresh child context with the original case deadline.
+// The S.1 item clock ended when the export was accepted.
+func (s *session) reportPhase(ctx context.Context, run func(context.Context) error) error {
+	ctx, cancel := s.caseContext(ctx)
+	defer cancel()
+	if ctx.Err() != nil {
+		return s.interrupt(ctx)
+	}
+	err := run(ctx)
+	if ctx.Err() != nil {
+		return s.interrupt(ctx)
+	}
+	return err
+}
+
+func (s *session) reviewCycle(ctx context.Context, review, fix func(context.Context) error) error {
+	if s.Release == nil {
+		return errors.New("no report")
+	}
+	// A crash can land between a passing review and final verification.
+	// Recheck its binding instead of launching another reviewer.
+	if s.Release.Reviewed != "" {
+		if _, err := s.reviewedReport(); err != nil {
+			return s.invalidateReport(err)
+		}
+		return nil
+	}
+	// On restart an interrupted first review has already spent its slot.
+	if s.Release.Stage != firstReview {
+		err := s.reviewReport(ctx, review)
+		if !errors.Is(err, errReviewFailed) || s.Release.Stage == finalReview {
+			return err
+		}
+	}
+	if fix == nil {
+		return errReviewFailed
+	}
+	if err := s.beginFix(); err != nil {
+		return errors.Join(errReviewFailed, err)
+	}
+	if err := s.reportPhase(ctx, fix); err != nil {
+		return err
+	}
+	return s.reviewReport(ctx, review)
 }
 
 func (s *session) reviewedReport() (releaseCheck, error) {
@@ -171,7 +257,10 @@ func (s *session) reviewedReport() (releaseCheck, error) {
 
 // Only after the last writer has exited may the supervisor build a new
 // manifest. The independent final check runs without write or model access.
-func (s *session) finalizeReport(now time.Time, verify func() error) error {
+func (s *session) finalizeReport(ctx context.Context, now time.Time, verify func(context.Context) error) error {
+	if s.Release != nil && s.Release.Outcome != incomplete {
+		return s.publishReport(false)
+	}
 	if err := s.removeMarker(); err != nil {
 		return err
 	}
@@ -182,7 +271,7 @@ func (s *session) finalizeReport(now time.Time, verify func() error) error {
 	if err != nil {
 		return s.invalidateReport(err)
 	}
-	if now.IsZero() || verify == nil || s.Release.Outcome != incomplete {
+	if now.IsZero() || verify == nil {
 		return s.invalidateReport(errors.New("invalid finalization request"))
 	}
 	dir, err := s.reportDir(false)
@@ -193,7 +282,7 @@ func (s *session) finalizeReport(now time.Time, verify func() error) error {
 	if err := replaceFile(dir, manifest, []byte(check.hashes)); err != nil {
 		return s.invalidateReport(err)
 	}
-	if err := verify(); err != nil {
+	if err := s.reportPhase(ctx, verify); err != nil {
 		return s.invalidateReport(err)
 	}
 	s.Release.Date = now.UTC().Format(time.DateOnly)

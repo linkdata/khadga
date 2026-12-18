@@ -8,11 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
 
-const (
-	maxTurns = 32
-	maxCalls = 64
+var (
+	ErrTurnLimit  = errors.New("model turn limit reached")
+	ErrCallLimit  = errors.New("tool call limit exceeded")
+	ErrNoProgress = fmt.Errorf("%d identical calls without progress", limits.Repeats)
 )
 
 const writeTool = `{
@@ -48,7 +51,7 @@ func Attempt(ctx context.Context, model Model, prompt, outputPath string, write 
 	var last Write
 	var lastResult string
 	var repeats int
-	for turn := range maxTurns {
+	for turn := range limits.Turns {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -74,13 +77,18 @@ func Attempt(ctx context.Context, model Model, prompt, outputPath string, write 
 			if err != nil {
 				return err
 			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			// Compare decoded arguments and the result of the requested call.
+			// Never issue a probe or count the call ID as progress.
 			if call.Path == last.Path && call.Content == last.Content && result == lastResult {
 				repeats++
 			} else {
 				last, lastResult, repeats = call, result, 1
 			}
-			if repeats == 3 {
-				return errors.New("three identical calls without progress")
+			if repeats == limits.Repeats {
+				return ErrNoProgress
 			}
 			item, err := json.Marshal(map[string]string{
 				"type": "function_call_output", "call_id": call.ID, "output": result,
@@ -91,7 +99,7 @@ func Attempt(ctx context.Context, model Model, prompt, outputPath string, write 
 			history = append(history, item)
 		}
 	}
-	return errors.New("model turn limit reached")
+	return ErrTurnLimit
 }
 
 // Check the entire turn before giving the first call to a tool. Any error
@@ -138,8 +146,8 @@ func validateBatch(output []jsontext.Value, path string, seen map[string]bool) (
 		if strings.TrimSpace(item.CallID) == "" || len(item.CallID) > 256 || seen[item.CallID] {
 			return nil, errors.New("invalid or duplicate call ID")
 		}
-		if len(seen) == maxCalls {
-			return nil, errors.New("tool call limit exceeded")
+		if len(seen) >= limits.Calls {
+			return nil, ErrCallLimit
 		}
 		seen[item.CallID] = true
 		// v2 rejects duplicate keys, invalid UTF-8 and trailing data. A

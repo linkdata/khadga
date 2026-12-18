@@ -8,13 +8,27 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
+
+var errCommandTimeout = errors.New("shell command deadline expired")
+
+// Only the trusted runbook can designate a long-running job. Shorter item
+// and case deadlines remain in force through the parent context.
+func commandContext(parent context.Context, long bool) (context.Context, context.CancelFunc) {
+	budget := limits.Command
+	if long {
+		budget = limits.LongCommand
+	}
+	return context.WithTimeoutCause(parent, budget, errCommandTimeout)
+}
 
 // runJob is for a dedicated worker with one command at a time. Linux's
 // subreaper setting is process-wide. The worker must adopt and wait for
 // orphaned children instead of leaving them to the host's init process.
 func runJob(ctx context.Context, cmd *exec.Cmd) error {
-	if err := ctx.Err(); err != nil {
+	if err := context.Cause(ctx); err != nil {
 		return err
 	}
 	const prSetChildSubreaper = 36
@@ -44,7 +58,7 @@ func runJob(ctx context.Context, cmd *exec.Cmd) error {
 	killErr := terminate()
 	exitErr := cmd.Wait()
 	reapErr := reapGroup(pid)
-	return errors.Join(ctx.Err(), waitErr, killErr, exitErr, reapErr)
+	return errors.Join(context.Cause(ctx), waitErr, killErr, exitErr, reapErr)
 }
 
 func waitForExit(pid int) error {

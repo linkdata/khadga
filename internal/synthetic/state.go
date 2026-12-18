@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/linkdata/khadga/internal/limits"
+	"github.com/linkdata/khadga/internal/responses"
 )
 
 const (
@@ -51,27 +54,33 @@ type record struct {
 	Reason   string    `json:"reason"`
 	Accepted string    `json:"accepted_sha256"`
 
-	Release *releaseRecord `json:"release,omitempty"`
+	CaseDeadline time.Time      `json:"case_deadline,omitzero"`
+	Limits       map[string]int `json:"limits,omitempty"`
+	Release      *releaseRecord `json:"release,omitempty"`
 }
 
-func revision(omit bool) string {
-	return digest([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%t", prompt, outputPath, expected, omit)))
+func revision(omit, heavy bool) string {
+	input := fmt.Sprintf("%s\x00%s\x00%s\x00%t", prompt, outputPath, expected, omit)
+	if heavy {
+		input += "\x00heavy"
+	}
+	return digest([]byte(input))
 }
 
 func (r record) valid(identity string) bool {
-	if r.Version != 1 || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
-		r.Revision != revision(r.Omit) || r.Deadline.IsZero() || r.Attempts < 0 || r.Attempts > 2 ||
+	if r.Version != 2 || !r.validLimits() || r.Case != identity || r.Item != itemID || r.Output != outputPath ||
+		r.Deadline.IsZero() || r.Attempts < 0 || r.Attempts > limits.Attempts ||
 		r.Calls == nil || len(r.Calls) > 1 || len(r.Reason) > 256 || strings.ContainsAny(r.Reason, "\r\n") {
 		return false
 	}
-	// The initial sandbox check can stop a run before its first attempt.
-	if r.Attempts == 0 && (r.Status != stopped || len(r.Calls) != 0) {
+	// Preparation can stop, pause or exhaust a run before its first attempt.
+	if r.Attempts == 0 && ((r.Status != stopped && r.Status != paused && r.Status != blocked) || len(r.Calls) != 0) {
 		return false
 	}
 	if len(r.Calls) == 1 {
 		c := r.Calls[0]
 		_, err := hex.DecodeString(c.Digest)
-		if c.Attempt != r.Attempts || c.Turn < 1 || c.Turn > 32 || strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 ||
+		if c.Attempt != r.Attempts || c.Turn < 1 || c.Turn > limits.Turns || strings.TrimSpace(c.ID) == "" || len(c.ID) > 256 ||
 			c.Path != outputPath || len(c.Digest) != 64 || err != nil || c.Started.IsZero() || c.ElapsedNS < 0 {
 			return false
 		}
@@ -81,7 +90,18 @@ func (r record) valid(identity string) bool {
 			return false
 		}
 	}
-	if r.Status == accepted {
+	if rel := r.Release; rel != nil {
+		switch rel.Stage {
+		case firstReview, finalReview:
+		case draftStage, fixStage:
+			if rel.Reviewed != "" || rel.Outcome != incomplete {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	if r.Status == accepted || (r.Status == paused && r.Release != nil && r.Accepted != "") {
 		return len(r.Calls) == 1 && r.Calls[0].Outcome == "written" &&
 			r.Accepted == r.Calls[0].Digest && r.Accepted == digest([]byte(expected))
 	}
@@ -95,7 +115,8 @@ func (r record) valid(identity string) bool {
 		return len(r.Calls) == 0 && r.Reason != ""
 	case paused:
 		if len(r.Calls) == 0 {
-			return r.Reason == "interrupted" || r.Reason == "model unavailable"
+			return r.Reason == "interrupted" || r.Reason == responses.ErrUnavailable.Error() ||
+				r.Reason == responses.ErrConnectionTimeout.Error() || r.Reason == errCaseDeadline.Error()
 		}
 		return r.Reason != ""
 	case stopped:
@@ -151,6 +172,15 @@ func (s *session) prepare(opt Options) error {
 		if err := json.Unmarshal(data, &s.record, json.RejectUnknownMembers(true)); err != nil {
 			return fmt.Errorf("invalid private run record: %w", err)
 		}
+		// Version 1 had a fixed four-hour item and no case clock.
+		if s.Version == 1 && s.Limits == nil && s.CaseDeadline.IsZero() {
+			s.Version = 2
+			s.Limits = limits.Snapshot(limits.Item, 0)
+			if s.Release != nil {
+				// Old records cannot prove there is a correction left.
+				s.Release.Stage = finalReview
+			}
+		}
 	} else {
 		entries, err := s.root.Readdirnames(1)
 		if len(entries) != 0 || err != io.EOF {
@@ -176,6 +206,11 @@ func (s *session) prepare(opt Options) error {
 		if !s.valid(identity) {
 			return errors.New("inconsistent run record, case identity or input revision")
 		}
+		if opt.NoCaseDeadline && !s.CaseDeadline.IsZero() {
+			s.CaseDeadline = time.Time{}
+			s.Limits["case_seconds"] = 0
+			return s.save()
+		}
 		return nil
 	}
 	dir, err := openDir(s.base, "exports", true)
@@ -183,9 +218,10 @@ func (s *session) prepare(opt Options) error {
 		return err
 	}
 	s.record = record{
-		Version: 1, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
-		Revision: revision(opt.Omit), Deadline: time.Now().Add(4 * time.Hour),
+		Version: 2, Case: identity, Item: itemID, Output: outputPath, Omit: opt.Omit,
+		Revision: revision(opt.Omit, opt.heavy),
 	}
+	s.startClocks(time.Now(), opt.heavy, opt.NoCaseDeadline)
 	return dir.Close()
 }
 

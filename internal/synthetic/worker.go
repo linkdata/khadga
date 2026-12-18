@@ -95,16 +95,5 @@ func Worker(ctx context.Context) error {
 		}
 		return "written", send(os.Stdout, event{Type: "written", ID: call.ID})
 	})
-	kind := "answer"
-	switch {
-	case errors.Is(err, responses.ErrUnavailable):
-		kind = "unavailable"
-	case errors.Is(err, responses.ErrInactivity):
-		kind = "idle"
-	case errors.Is(err, responses.ErrFirstOutput):
-		kind = "prefill"
-	case err != nil:
-		kind = "invalid"
-	}
-	return send(os.Stdout, event{Type: kind})
+	return send(os.Stdout, event{Type: classifyAttempt(err).code})
 }

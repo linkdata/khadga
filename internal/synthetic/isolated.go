@@ -51,13 +51,10 @@ func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Han
 		return nil
 	case "invalid":
 		return errors.New("invalid model response")
-	case "unavailable":
-		return responses.ErrUnavailable
-	case "prefill":
-		return responses.ErrFirstOutput
-	case "idle":
-		return responses.ErrInactivity
 	default:
+		if cause := failureCause(result.Type); cause != nil {
+			return cause
+		}
 		return errIsolation
 	}
 }
@@ -167,9 +164,7 @@ func (s *session) events(a sandbox.Activity, r io.Reader, control io.Writer) (ev
 		}
 	}
 	if a == sandbox.Synthetic {
-		switch e.Type {
-		case "answer", "invalid", "unavailable", "idle", "prefill":
-		default:
+		if e.Type != "answer" && e.Type != "invalid" && failureCause(e.Type) == nil {
 			return event{}, errors.New("unexpected terminal event")
 		}
 		if e != (event{Type: e.Type}) {

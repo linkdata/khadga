@@ -12,39 +12,54 @@ import (
 	"net"
 	"net/http"
 	"time"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
 
 var (
 	// ErrUnavailable signals a connection failure, not a correctable model turn.
-	ErrUnavailable = errors.New("model unavailable")
-	ErrFirstOutput = errors.New("model first output timeout")
-	ErrInactivity  = errors.New("model stream inactivity timeout")
+	ErrUnavailable       = errors.New("model unavailable")
+	ErrConnectionTimeout = fmt.Errorf("%w: connection timeout", ErrUnavailable)
+	ErrFirstOutput       = errors.New("model first output timeout")
+	ErrInactivity        = errors.New("model stream inactivity timeout")
+	ErrContextLimit      = errors.New("model context budget exceeded")
 )
 
 type Client struct {
-	httpClient *http.Client
-	endpoint   string
-	model      string
+	httpClient      *http.Client
+	endpoint        string
+	model           string
+	contextCapacity int
 }
 
 // New uses a direct connection to the relay. Tests can pass the transport
 // of an in-memory httptest server instead.
 func New(baseURL, model string, transport http.RoundTripper) *Client {
-	// No proxy lookup, redirects, or reused connections that could be retried.
 	if transport == nil {
-		transport = &http.Transport{
-			DialContext:        (&net.Dialer{Timeout: 30 * time.Second}).DialContext,
-			DisableKeepAlives:  true,
-			DisableCompression: true,
-		}
+		transport = relayTransport(new(net.Dialer).DialContext)
 	}
 	return &Client{
 		httpClient: &http.Client{
 			Transport:     transport,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
-		endpoint: baseURL + "/v1/responses",
-		model:    model,
+		endpoint:        baseURL + "/v1/responses",
+		model:           model,
+		contextCapacity: limits.ContextCapacity,
+	}
+}
+
+// Bound connection establishment separately from waiting for the first
+// headers and output. No proxy lookup or automatic retries on reused sockets.
+func relayTransport(dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	return &http.Transport{
+		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			ctx, cancel := context.WithTimeout(ctx, limits.Connection)
+			defer cancel()
+			return dial(ctx, network, addr)
+		},
+		DisableKeepAlives:  true,
+		DisableCompression: true,
 	}
 }
 
@@ -55,6 +70,12 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 	})
 	if err != nil {
 		return nil, err
+	}
+	// The synthetic model counts one context unit per serialized byte,
+	// including tool definitions and all replayed items. Reserve output
+	// space before sending any part of the next request.
+	if len(body) > c.contextCapacity*limits.ContextPercent/100 {
+		return nil, ErrContextLimit
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
@@ -67,7 +88,7 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 
 	// Headers and keepalives cannot extend prefill. Both timers live only
 	// for this request, inside the caller's overall item deadline.
-	timer := time.AfterFunc(time.Hour, func() { cancel(ErrFirstOutput) })
+	timer := time.AfterFunc(limits.FirstOutput, func() { cancel(ErrFirstOutput) })
 	defer func() { timer.Stop() }()
 	progress := func() {
 		if !timer.Stop() {
@@ -75,12 +96,15 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 			<-ctx.Done()
 			return
 		}
-		timer = time.AfterFunc(10*time.Minute, func() { cancel(ErrInactivity) })
+		timer = time.AfterFunc(limits.Inactivity, func() { cancel(ErrInactivity) })
 	}
 	res, err := c.httpClient.Do(req)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
 			return nil, cause
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrConnectionTimeout
 		}
 		return nil, fmt.Errorf("%w: %w", ErrUnavailable, err)
 	}

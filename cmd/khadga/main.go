@@ -26,10 +26,11 @@ func run(args []string) int {
 	flags := flag.NewFlagSet("synthetic", flag.ContinueOnError)
 	omit := flags.Bool("omit", false, "omit the export on both attempts")
 	keep := flags.Bool("keep", false, "keep a new synthetic scratch directory")
+	noCaseDeadline := flags.Bool("no-case-deadline", false, "disable only the 48-hour case deadline")
 	resume := flags.String("resume", "", "reconcile an existing synthetic run")
 	if len(args) == 0 || args[0] != "synthetic" || flags.Parse(args[1:]) != nil || flags.NArg() != 0 ||
 		(*resume != "" && (*keep || *omit)) {
-		fmt.Fprintln(os.Stderr, "usage: khadga synthetic [-omit] [-keep] | khadga synthetic -resume DIR")
+		fmt.Fprintln(os.Stderr, "usage: khadga synthetic [-no-case-deadline] ([-omit] [-keep] | -resume DIR)")
 		return 2
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -48,7 +49,7 @@ func run(args []string) int {
 			defer os.RemoveAll(root)
 		}
 	}
-	result, err := synthetic.Run(ctx, root, synthetic.Options{Omit: *omit, Resume: *resume != ""})
+	result, err := synthetic.Run(ctx, root, synthetic.Options{Omit: *omit, Resume: *resume != "", NoCaseDeadline: *noCaseDeadline})
 	if result.Progress != "" {
 		fmt.Printf("%s\nattempts=%d calls=%d\n", result.Progress, result.Attempts, len(result.Calls))
 	}

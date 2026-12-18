@@ -9,8 +9,41 @@ import (
 	"os/exec"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestCommandDeadlines(t *testing.T) {
+	itemExpired := errors.New("item deadline expired")
+	for _, tc := range []struct {
+		name       string
+		long       bool
+		item, want time.Duration
+		cause      error
+	}{
+		{"ordinary", false, time.Hour, 15 * time.Minute, errCommandTimeout},
+		{"long", true, 12 * time.Hour, 4 * time.Hour, errCommandTimeout},
+		{"earlier parent", true, 10 * time.Minute, 10 * time.Minute, itemExpired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				item, stop := context.WithTimeoutCause(t.Context(), tc.item, itemExpired)
+				defer stop()
+				ctx, cancel := commandContext(item, tc.long)
+				defer cancel()
+				time.Sleep(tc.want - time.Nanosecond)
+				if err := ctx.Err(); err != nil {
+					t.Fatalf("premature cancellation: %v", err)
+				}
+				<-ctx.Done()
+				if elapsed := time.Since(start); elapsed != tc.want || !errors.Is(context.Cause(ctx), tc.cause) {
+					t.Fatalf("stopped after %v: %v", elapsed, context.Cause(ctx))
+				}
+			})
+		})
+	}
+}
 
 type jobOutput struct {
 	data   bytes.Buffer
@@ -25,21 +58,29 @@ func (out *jobOutput) Write(p []byte) (int, error) {
 	return n, err
 }
 
+// Isolate the worker's process-wide subreaper flag and process table checks.
+func inJobWorker(t *testing.T) bool {
+	t.Helper()
+	if os.Getenv("KHADGA_TEST_JOB_WORKER") == "1" {
+		return true
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	worker := exec.CommandContext(ctx, exe, "-test.run=^"+t.Name()+"$")
+	worker.Dir = t.TempDir()
+	worker.Env = []string{"KHADGA_TEST_JOB_WORKER=1"}
+	if output, err := worker.CombinedOutput(); err != nil {
+		t.Fatalf("worker: %v\n%s", err, output)
+	}
+	return false
+}
+
 func TestCancelJobWithChildren(t *testing.T) {
-	// Isolate the worker's subreaper flag and process table checks.
-	if os.Getenv("KHADGA_TEST_JOB_WORKER") != "1" {
-		exe, err := os.Executable()
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		worker := exec.CommandContext(ctx, exe, "-test.run=^TestCancelJobWithChildren$")
-		worker.Dir = t.TempDir()
-		worker.Env = []string{"KHADGA_TEST_JOB_WORKER=1"}
-		if output, err := worker.CombinedOutput(); err != nil {
-			t.Fatalf("worker: %v\n%s", err, output)
-		}
+	if !inJobWorker(t) {
 		return
 	}
 
