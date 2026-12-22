@@ -44,7 +44,7 @@ func TestSandboxEditRetry(t *testing.T) {
 	guest := testGuest(t, "ISFTEST-READY\n", strings.Join(markers[:], "\x00"))
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	_, err := Run(ctx, root, guest, cfg, Options{Monitor: cancelAt{`| session 5 | fix | turn 1] "tool"`, cancel}})
+	_, err := Run(ctx, root, guest, cfg, Options{Monitor: cancelAt{`] fix · session 5 · turn 1 · tool`, cancel}})
 	if !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestSandboxEditRetry(t *testing.T) {
 	}
 	ctx, pause := context.WithCancel(t.Context())
 	defer pause()
-	if err := fix(ctx, cancelAt{`"tool_error"`, pause}); !errors.Is(err, context.Canceled) {
+	if err := fix(ctx, cancelAt{` · tool_error`, pause}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	project := filepath.Join(root, "project")

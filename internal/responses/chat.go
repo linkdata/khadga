@@ -15,6 +15,8 @@ type Chat struct{ *Client }
 // ChatError describes a rejected exchange without retaining model content.
 type ChatError string
 
+const ErrEmptyChat ChatError = "empty chat response"
+
 func (e ChatError) Error() string { return string(e) }
 
 type chatCall struct {
@@ -26,16 +28,35 @@ type chatCall struct {
 	Reasoning string `json:"reasoning_content,omitempty"`
 }
 
+// ChatResult keeps rejected calls in the exchange without advertising
+// their names as available tools. Rejected is local to the checkpoint.
+type ChatResult struct {
+	Type     string  `json:"type"`
+	ID       string  `json:"call_id"`
+	Output   *string `json:"output"`
+	Rejected bool    `json:"rejected,omitempty"`
+}
+
 func (c Chat) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	return c.turn(ctx, input, tools, false)
+	body, err := c.Request(input, tools, "")
+	if err != nil {
+		return nil, err
+	}
+	return c.Send(ctx, body)
 }
 
-// FinalTurn replays the same tool history but requests a text answer only.
-func (c Chat) FinalTurn(ctx context.Context, input, tools []jsontext.Value) ([]jsontext.Value, error) {
-	return c.turn(ctx, input, tools, true)
+// Request prepares the exact bytes for sizing and checkpointing. A decision
+// instruction closes the session with tool use disabled.
+func (c Chat) Request(input, tools []jsontext.Value, decision string) ([]byte, error) {
+	return c.request(input, tools, decision, "")
 }
 
-func (c Chat) turn(ctx context.Context, input, tools []jsontext.Value, final bool) ([]jsontext.Value, error) {
+// RequestWithReminder adds a user instruction for this turn without disabling tools.
+func (c Chat) RequestWithReminder(input, tools []jsontext.Value, reminder string) ([]byte, error) {
+	return c.request(input, tools, "", reminder)
+}
+
+func (c Chat) request(input, tools []jsontext.Value, decision, reminder string) ([]byte, error) {
 	var user map[string]string
 	if len(tools) == 0 || len(input)%2 == 0 || json.Unmarshal(input[0], &user) != nil ||
 		len(user) != 2 || user["role"] != "user" || user["content"] == "" {
@@ -54,18 +75,14 @@ func (c Chat) turn(ctx context.Context, input, tools []jsontext.Value, final boo
 		delete(tool, "type")
 		functions = append(functions, map[string]any{"type": "function", "function": tool})
 	}
-	messages := []any{input[0]}
+	messages := []any{user}
 	seen := make(map[string]bool)
 	for i := 1; i < len(input); i += 2 {
 		var call chatCall
-		var result struct {
-			Type   string  `json:"type"`
-			ID     string  `json:"call_id"`
-			Output *string `json:"output"`
-		}
+		var result ChatResult
 		if json.Unmarshal(input[i], &call, json.RejectUnknownMembers(true)) != nil ||
 			json.Unmarshal(input[i+1], &result, json.RejectUnknownMembers(true)) != nil ||
-			call.Type != "function_call" || !names[call.Name] || call.Arguments == "" ||
+			call.Type != "function_call" || strings.TrimSpace(call.Name) == "" || !names[call.Name] && !result.Rejected || call.Arguments == "" ||
 			strings.TrimSpace(call.ID) == "" || seen[call.ID] || call.ID != result.ID ||
 			result.Type != "function_call_output" || result.Output == nil {
 			return nil, ChatError("invalid chat tool replay")
@@ -79,14 +96,49 @@ func (c Chat) turn(ctx context.Context, input, tools []jsontext.Value, final boo
 		}
 		messages = append(messages, assistant, map[string]string{"role": "tool", "tool_call_id": call.ID, "content": *result.Output})
 	}
+	if reminder != "" {
+		messages = append(messages, map[string]string{"role": "user", "content": reminder})
+	}
+	return c.marshalRequest(messages, functions, decision)
+}
+
+// WithModel shares the transport, limits and measurements. It does not
+// change the selection for subsequent requests on the original client.
+func (c Chat) WithModel(id, effort string) Chat {
+	client := *c.Client
+	client.model, client.ReasoningEffort = id, effort
+	return Chat{Client: &client}
+}
+
+// TextRequest starts a fresh, read-only exchange without tools or prior chat.
+func (c Chat) TextRequest(prompt string) ([]byte, error) {
+	if strings.TrimSpace(prompt) == "" {
+		return nil, ChatError("empty chat prompt")
+	}
+	return c.marshalRequest([]any{map[string]string{"role": "user", "content": prompt}}, nil, "")
+}
+
+func (c Chat) marshalRequest(messages, functions []any, decision string) ([]byte, error) {
 	request := map[string]any{
-		"model": c.model, "messages": messages, "tools": functions, "parallel_tool_calls": false,
+		"model": c.model, "messages": messages,
 		"stream": true, "stream_options": map[string]bool{"include_usage": true}, "store": false,
 	}
-	if final {
+	if len(functions) > 0 {
+		request["tools"], request["parallel_tool_calls"] = functions, false
+	}
+	if decision != "" {
+		request["messages"] = append(messages, map[string]string{"role": "user", "content": decision})
 		request["tool_choice"] = "none"
 	}
-	return c.post(ctx, "/v1/chat/completions", request, readChat)
+	if c.ReasoningEffort != "" {
+		request["reasoning_effort"] = c.ReasoningEffort
+	}
+	return json.Marshal(request, json.Deterministic(true))
+}
+
+// Send applies the context limit and streams one prepared chat request.
+func (c Chat) Send(ctx context.Context, body []byte) ([]jsontext.Value, error) {
+	return c.post(ctx, "/v1/chat/completions", body, readChat)
 }
 
 type chatDeltaFields struct {
@@ -111,9 +163,10 @@ func (d chatDeltaFields) empty() bool {
 }
 
 type chatUsageFields struct {
-	Input   int `json:"prompt_tokens"`
-	Output  int `json:"completion_tokens"`
-	Details struct {
+	Input        int            `json:"prompt_tokens"`
+	InputDetails jsontext.Value `json:"prompt_tokens_details"`
+	Output       int            `json:"completion_tokens"`
+	Details      struct {
 		Reasoning int `json:"reasoning_tokens"`
 	} `json:"completion_tokens_details"`
 }
@@ -207,9 +260,13 @@ func readChat(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, err
 	}
 	var item any
 	switch {
+	case finish == "length":
+		return nil, ChatError("chat response reached the model's token limit")
 	case finish == "tool_calls" && kind == "function" && call.ID != "" && call.Name != "" && call.Arguments != "":
 		item = call
-	case finish == "stop" && call.Type == "" && call.Text != "":
+	case finish == "stop" && call.Type == "" && call.Text == "":
+		return nil, ErrEmptyChat
+	case finish == "stop" && call.Type == "":
 		message := map[string]any{"type": "message", "role": "assistant", "content": []any{map[string]string{"type": "output_text", "text": call.Text}}}
 		if call.Reasoning != "" {
 			message["reasoning_content"] = call.Reasoning
@@ -219,7 +276,7 @@ func readChat(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, err
 		return nil, ChatError("incomplete chat response")
 	}
 	if stats != nil && usage != nil {
-		stats.tokens(usage.Input, usage.Output, usage.Details.Reasoning)
+		stats.tokens(usage.Input, usage.Output, usage.Details.Reasoning, usage.InputDetails)
 	}
 	raw, err := json.Marshal(item)
 	if err != nil {

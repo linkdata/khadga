@@ -1,6 +1,8 @@
 package settings
 
 import (
+	"math"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -36,6 +38,16 @@ func TestRejectInvalidSettings(t *testing.T) {
 		{"long id", strings.Replace(valid, `"stub"`, `"`+strings.Repeat("x", 513)+`"`, 1), "model.id"},
 		{"blank id", `{"model":{"host":"stub.invalid","port":8080,"id":"  "}}`, "model.id"},
 		{"null id", `{"model":{"host":"stub.invalid","port":8080,"id":null}}`, "model.id"},
+		{"blank reviewer", strings.Replace(valid, `"host":`, `"reviewer_id":" ","host":`, 1), "model.reviewer_id"},
+		{"long reviewer", strings.Replace(valid, `"host":`, `"reviewer_id":"`+strings.Repeat("x", 513)+`","host":`, 1), "model.reviewer_id"},
+		{"null reviewer", strings.Replace(valid, `"host":`, `"reviewer_id":null,"host":`, 1), "model.reviewer_id"},
+		{"reviewer effort alone", strings.Replace(valid, `"host":`, `"reviewer_reasoning_effort":"low","host":`, 1), "model.reviewer_id"},
+		{"reviewer context alone", strings.Replace(valid, `"host":`, `"reviewer_context_tokens":8192,"host":`, 1), "model.reviewer_id"},
+		{"bad reviewer effort", strings.Replace(valid, `"host":`, `"reviewer_id":"critic","reviewer_reasoning_effort":"low ","host":`, 1), "model.reviewer_reasoning_effort"},
+		{"null effort", strings.Replace(valid, `"host":`, `"reasoning_effort":null,"host":`, 1), "model.reasoning_effort"},
+		{"numeric effort", strings.Replace(valid, `"host":`, `"reasoning_effort":1,"host":`, 1), "model.reasoning_effort"},
+		{"space in effort", strings.Replace(valid, `"host":`, `"reasoning_effort":"max ","host":`, 1), "model.reasoning_effort"},
+		{"long effort", strings.Replace(valid, `"host":`, `"reasoning_effort":"`+strings.Repeat("x", 65)+`","host":`, 1), "model.reasoning_effort"},
 		{"unknown section", with(`"other":{}`), "other"},
 		{"unknown model field", strings.Replace(valid, `"host":`, `"path":"/","host":`, 1), "model.path"},
 		{"unknown nested field", with(`"limits":{"turn":4}`), "limits.turn"},
@@ -50,6 +62,9 @@ func TestRejectInvalidSettings(t *testing.T) {
 		{"zero turns", with(`"limits":{"turns":0}`), "limits.turns"},
 		{"negative turns", with(`"limits":{"turns":-1}`), "limits.turns"},
 		{"fractional turns", with(`"limits":{"turns":1.5}`), "limits.turns"},
+		{"zero percent", with(`"limits":{"handoff_percent":0}`), "limits.handoff_percent"},
+		{"full window", with(`"limits":{"handoff_percent":100}`), "limits.handoff_percent"},
+		{"fractional percent", with(`"limits":{"handoff_percent":50.5}`), "limits.handoff_percent"},
 		{"unit missing", with(`"limits":{"first_output":"30"}`), "limits.first_output"},
 		{"wrong unit", with(`"limits":{"item":"2d"}`), "limits.item"},
 		{"duration overflow", with(`"limits":{"item":"999999999h"}`), "limits.item"},
@@ -64,6 +79,14 @@ func TestRejectInvalidSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rejectSettings(t, tc.input, tc.field)
 		})
+	}
+	for _, field := range []string{"context_tokens", "reviewer_context_tokens"} {
+		for _, bad := range []string{"-1", "0", "1.5", `"8192"`, "null", strconv.Itoa(math.MaxInt/100 + 1)} {
+			t.Run(field+" "+bad, func(t *testing.T) {
+				input := strings.Replace(valid, `"host":`, `"reviewer_id":"critic","`+field+`":`+bad+`,"host":`, 1)
+				rejectSettings(t, input, "model."+field)
+			})
+		}
 	}
 	for field, prefix := range map[string]string{"port": `"port":`, "inner_port": `"port":8080,"inner_port":`} {
 		for _, bad := range []string{"-1", "0", "65536", "80.5", `"80"`, "null"} {

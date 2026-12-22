@@ -2,11 +2,16 @@
 
 | Component | Version | Origin and supplier |
 |---|---|---|
-| `github.com/linkdata/khadga` | Development checkout | Khadga project, local source in `cmd/khadga` and `internal/` |
+| `github.com/linkdata/khadga` | Development checkout | Khadga project, local source in `cmd/khadga`, `internal/` and `skills/` |
 | Go toolchain and bundled standard library, including test support | 1.27.3 | [Origin at Google](https://go.dev/doc/faq#creating_a_new_language), [Go team at Google and contributors](https://go.dev/project), [official Go distribution](https://go.dev/dl/#go1.27.3) |
 
 No external Go modules, C libraries, model weights or forensic tools are
 part of the synthetic agent. Both Linux targets use the same Go release.
+
+The binary embeds the [investigation guides](../skills/dfir-investigation/SKILL.md)
+and [report skill and template](../skills/findings-report/). Live triage
+can consult them offline. The generated report exercise uses the report
+materials with its own fixture and checks.
 
 The Linux host supplies [bubblewrap](https://github.com/containers/bubblewrap)
 at `/usr/bin/bwrap` for sandboxed execution (tested with 0.11.1). The guest
@@ -16,7 +21,9 @@ versions with the command. The tests also use `/bin/sleep`. These programs are s
 from the static Go binary and are never downloaded by the build.
 
 The [optional triage tools](development.md#triage-tools) include
-`file`, `od`, `strings`, Sleuth Kit and Dissect with its Python runtime.
+Bash, Python 3, `file`, `od`, `strings`, Sleuth Kit, Dissect and Volatility 3.
+Linux symbol preparation can also use `dwarf2json`, `vmlinux-to-elf`,
+the offline ISF scripts, Git, a compiler and preverified kernel sources.
 The examiner supplies these separately. Record the versions installed
 on the examination host when retaining a run.
 

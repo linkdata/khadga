@@ -34,6 +34,7 @@ type session struct {
 }
 
 type record struct {
+	Report        *reportPlan    `json:"report,omitempty"`
 	Guidance      []guidanceFile `json:"guidance,omitempty"`
 	Version       int            `json:"version"`
 	Revision      string         `json:"revision"`
@@ -75,7 +76,7 @@ func (s *run) lock(resume bool) error {
 		}
 		s.Revision = hash(fmt.Sprintf("%s:project:%d:%d:%s:%s", s.Revision, project.Dev, project.Ino, book, guidancePrompt(s.Guidance)))
 		if resume {
-			if err := checkStateFiles(s.root); err != nil {
+			if err := checkStateFiles(s.root, false); err != nil {
 				return err
 			}
 		}
@@ -106,7 +107,8 @@ func (s *run) lock(resume bool) error {
 	if saved.Metrics.Probe {
 		s.probeBudget()
 	}
-	if saved.Version != 1 || saved.Revision != s.Revision ||
+	if saved.Version != 1 || saved.Revision != s.Revision || (saved.Report == nil) != (s.Report == nil) ||
+		s.Report != nil && *saved.Report != *s.Report ||
 		!maps.Equal(saved.Metrics.Limits, s.Limits) || saved.Metrics.Chat != s.Chat || saved.Metrics.Gateway != s.Gateway || !saved.valid() {
 		return errors.New("invalid assessment record or changed settings")
 	}
@@ -121,6 +123,9 @@ func (s *run) probeBudget() {
 }
 
 func (r record) valid() bool {
+	if r.Report != nil {
+		return r.validReport()
+	}
 	n := len(r.Sessions)
 	order := []sandbox.Activity{sandbox.Analysis, sandbox.Analysis, sandbox.Draft, sandbox.Review, sandbox.Fix, sandbox.Review}
 	m := r.Metrics
@@ -355,7 +360,11 @@ func (s *run) save(events ...entry) (err error) {
 	if err := s.finishProgress(); err != nil {
 		return err
 	}
-	data, err = json.Marshal(s.Metrics)
+	return s.writeMetrics()
+}
+
+func (s *run) writeMetrics() error {
+	data, err := json.Marshal(s.Metrics, json.Deterministic(true))
 	if err != nil {
 		return err
 	}

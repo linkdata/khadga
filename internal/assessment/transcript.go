@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -80,7 +81,7 @@ func (r result) modelEvents(turn int, triage bool) ([]entry, error) {
 				Command string `json:"command"`
 			}
 			e := entry{Turn: turn, Role: "call", ID: item.ID, Name: item.Name}
-			if triage && item.Name == "run" && r.Failure == "" {
+			if triage && r.Failure == "" {
 				e.Content = item.Arguments
 			} else if r.Failure != "" || json.Unmarshal([]byte(item.Arguments), &args, json.RejectUnknownMembers(true)) != nil {
 				e.Role, e.Content = "invalid_call", item.Arguments
@@ -213,16 +214,24 @@ func (t *transcript) record(e entry) error {
 		return err
 	}
 	t.sequence, t.last = event.Sequence, e
-	if t.monitor != nil {
-		// Indent model text and remove control sequences from the terminal.
-		text := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) && r != '\n' {
-				return ' '
-			}
-			return r
-		}, e.Content)
-		label := strings.TrimSpace(e.Role + " " + e.Name + " " + e.Path)
-		_, err = fmt.Fprintf(t.monitor, "[%d | session %d | %s | turn %d] %+q\n    %s\n", t.sequence, t.session, t.activity, e.Turn, label, strings.ReplaceAll(text, "\n", "\n    "))
+	return displayEvent(t.monitor, event)
+}
+
+func displayEvent(monitor io.Writer, event chatEvent) error {
+	if monitor == nil {
+		return nil
 	}
+	e := event.entry
+	// Indent model text and remove terminal and direction controls.
+	text := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' || unicode.Is(unicode.Bidi_Control, r) {
+			return ' '
+		}
+		return r
+	}, e.Content)
+	label := strconv.QuoteToASCII(strings.TrimSpace(strings.TrimSpace(e.Role+" "+e.Name) + " " + e.Path))
+	_, err := fmt.Fprintf(monitor, "[%s #%d] %s · session %d · turn %d · %s\n    %s\n",
+		event.Time.UTC().Format("15:04:05Z"), event.Sequence, event.Activity, event.Session, e.Turn,
+		label[1:len(label)-1], strings.ReplaceAll(text, "\n", "\n    "))
 	return err
 }

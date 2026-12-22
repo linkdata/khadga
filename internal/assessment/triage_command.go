@@ -2,11 +2,14 @@ package assessment
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -16,8 +19,10 @@ import (
 )
 
 var triagePrograms = []string{
-	"target-info", "target-query", "mmls", "fsstat", "fls", "istat", "icat",
-	"ifind", "ffind", "ils", "file", "od", "strings",
+	"bash", "cat", "python3", "target-info", "target-query", "target-fs", "target-reg",
+	"vol", "vmlinux-to-elf", "dwarf2json", "ksrc_build.py", "isf_type_hunt.sh", "isf_merge.py", "check_candidate.py",
+	"mmls", "fsstat", "fls", "istat", "icat",
+	"ifind", "ffind", "ils", "file", "od", "strings", "tcpdump", "clamscan",
 }
 
 // WorkerCommand is shared by the CLI and the re-executed test binary.
@@ -46,27 +51,11 @@ func (c triageCommand) valid() bool {
 		if arg == "" || strings.IndexByte(arg, 0) >= 0 {
 			return false
 		}
-		// In particular, /proc can disclose the host's mount sources.
-		if strings.Contains(arg, "/") && arg != "evidence/image.raw" && arg != sandbox.ImagePath {
-			return false
-		}
-		// file can interpret its input as a list of other paths or a magic database.
-		if c.Program == "file" && strings.HasPrefix(arg, "-") && !slices.Contains([]string{"-b", "-i", "-s", "--brief", "--mime", "--help", "--version"}, arg) {
-			return false
-		}
-		// argparse accepts abbreviations and --option=value. Never load external plugins.
-		opt, _, _ := strings.Cut(arg, "=")
-		if strings.HasPrefix(c.Program, "target-") && len(opt) > 2 && strings.HasPrefix("--plugin-path", opt) {
-			return false
-		}
-		if strings.HasPrefix(arg, "@") {
-			return false // Do not expand response files as options.
-		}
 	}
 	return true
 }
 
-const maxTriageCommand = 4 << 10
+const maxTriageCommand = 1 << 20
 
 func decodeTriageCommand(data []byte) (triageCommand, error) {
 	var c triageCommand
@@ -76,18 +65,9 @@ func decodeTriageCommand(data []byte) (triageCommand, error) {
 	return c, nil
 }
 
-const dissectCLI = `import sys
-sys.path.append('/opt/venv/lib/python%d.%d/site-packages' % sys.version_info[:2])
-sys.argv = sys.argv[1:]
-if sys.argv[0] == 'target-info':
-    from dissect.target.tools.info import main
-else:
-    from dissect.target.tools.query import main
-sys.exit(main())`
-
-// Replace the worker with one tool in a fresh read-only namespace.
+// Replace the worker with the requested process in the offline analysis namespace.
 func triageWorker() error {
-	if err := sandbox.SelfTest(sandbox.Validate, false); err != nil {
+	if err := prepareTriage(); err != nil {
 		return err
 	}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxTriageCommand+1))
@@ -99,56 +79,188 @@ func triageWorker() error {
 		return err
 	}
 	cmd := c.command(false)
-	return syscall.Exec(cmd.Path, cmd.Args, cmd.Env)
+	if cmd.Err != nil {
+		return cmd.Err
+	}
+	// No supervisor or runtime descriptors may reach scripts. The worker
+	// has no procfs to enumerate them. close_range is common to both ABIs.
+	runtime.LockOSThread()
+	const closeRangeCloexec = 4
+	if _, _, errno := syscall.Syscall(436, 3, uintptr(^uint32(0)), closeRangeCloexec); errno != 0 {
+		return errno
+	}
+	err = syscall.Exec(cmd.Path, cmd.Args, os.Environ())
+	if errors.Is(err, syscall.E2BIG) {
+		return errors.New("Linux rejected the argument list, split the command into smaller calls")
+	}
+	return err
+}
+
+type triageDiscovery struct {
+	Programs []string `json:"programs"`
+	SHA256   string   `json:"sha256"`
 }
 
 // Probe each command using the same mounts as the examination.
 func triageTools() error {
-	if err := sandbox.SelfTest(sandbox.Validate, false); err != nil {
+	if err := prepareTriage(); err != nil {
 		return err
 	}
-	var available []string
+	var available triageDiscovery
+	h := sha256.New()
+	if _, err := os.Stat("/opt"); err == nil {
+		if err := hashToolPath(h, "/opt"); err != nil {
+			return err
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
 	for _, name := range triagePrograms {
 		cmd := triageCommand{Program: name}.command(true)
-		if cmd.Run() == nil {
-			available = append(available, name)
+		if cmd.Run() != nil {
+			continue
+		}
+		available.Programs = append(available.Programs, name)
+		fmt.Fprintf(h, "tool %q %q\n", name, cmd.Path)
+		if err := hashToolPath(h, cmd.Path); err != nil {
+			return err
+		}
+		if name == "file" {
+			if err := hashToolPath(h, "/usr/lib/file/magic.mgc"); err != nil {
+				return err
+			}
 		}
 	}
+	available.SHA256 = fmt.Sprintf("%x", h.Sum(nil))
 	return json.MarshalWrite(os.Stdout, available)
 }
 
+// WalkDir visits files in lexical order. Hash a selected executable through
+// its symlink, but record library aliases without following them out of the kit.
+func hashToolPath(h io.Writer, root string) error {
+	return filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		if d.Type()&os.ModeSymlink != 0 && path != root {
+			target, err := os.Readlink(path)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "link %q %q\n", path, target)
+			return nil
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("invalid tool file %q", path)
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		digest := sha256.New()
+		if _, err := io.Copy(digest, f); err != nil {
+			return err
+		}
+		fmt.Fprintf(h, "file %q %x\n", path, digest.Sum(nil))
+		return nil
+	})
+}
+
 func (c triageCommand) command(probe bool) *exec.Cmd {
-	argv := []string{c.Program}
-	probeArg := "--version"
-	path := "/usr/bin/" + c.Program
-	env := []string{"PATH=/usr/bin:/bin", "HOME=/home/worker", "LANG=C", "TZ=UTC", "TERM=dumb", "NO_COLOR=1"}
-	switch c.Program {
-	case "target-info", "target-query":
-		probeArg = "--help" // target-info requires a target even with --version.
-		if _, err := os.Stat(sandbox.DissectPython); err != nil {
-			break
-		}
-		path = sandbox.DissectPython
-		argv = []string{path, "-I", "-B", "-S", "-c", dissectCLI, c.Program}
-	case "file":
-		probeArg = "/khadga" // A version check succeeds even without the magic database.
-		env = append(env, "MAGIC=/usr/lib/file/magic.mgc")
-	case "od", "strings":
-	default:
-		probeArg = "-V"
-		kit := "/opt/kit/bin/" + c.Program
-		if _, err := os.Stat(kit); err != nil {
-			break
-		}
-		path = kit
-		arch := "x86_64"
-		if runtime.GOARCH == "arm64" {
-			arch = "aarch64"
-		}
-		env = append(env, "LD_LIBRARY_PATH=/opt/kit/lib/"+arch+"-linux-gnu:/opt/kit/lib")
-	}
+	args := c.Args
 	if probe {
-		c.Args = []string{probeArg}
+		flag := "--help"
+		switch c.Program {
+		case "bash", "python3", "od", "strings", "dwarf2json", "tcpdump", "clamscan":
+			flag = "--version"
+		case "file":
+			flag = "/khadga"
+		case "isf_type_hunt.sh":
+			flag = "/dev/null"
+		case "mmls", "fsstat", "fls", "istat", "icat", "ifind", "ffind", "ils":
+			flag = "-V"
+		}
+		args = []string{flag}
+	} else if c.Program == "bash" {
+		args = append([]string{"-o", "pipefail"}, args...)
 	}
-	return &exec.Cmd{Path: path, Args: append(argv, c.Args...), Env: env}
+	return exec.Command(c.Program, args...)
+}
+
+// Discovery and analysis must see the same tools, Python imports and data.
+func prepareTriage() error {
+	if err := sandbox.ImageSelfTest(); err != nil {
+		return err
+	}
+	if err := os.Chdir("/work"); err != nil {
+		return err
+	}
+	triplet := "x86_64-linux-gnu"
+	if runtime.GOARCH == "arm64" {
+		triplet = "aarch64-linux-gnu"
+	}
+	var packages []string
+	for _, env := range []string{"venv", "volatility3"} {
+		paths, err := filepath.Glob("/opt/" + env + "/lib/python3.*/site-packages")
+		if err != nil {
+			return err
+		}
+		packages = append(packages, paths...)
+	}
+	os.Clearenv()
+	for name, value := range map[string]string{
+		"PATH": "/tmp/bin:/opt/python/bin:/opt/isf/scripts:/opt/isf/bin:/opt/isf/root/usr/bin:/opt/kit/bin:/usr/bin:/bin",
+		"HOME": "/home/worker", "LANG": "C.UTF-8", "TZ": "UTC", "TERM": "dumb", "NO_COLOR": "1",
+		// A name left in /work must not shadow a forensic tool's imports.
+		"PYTHONSAFEPATH": "1", "PYTHONDONTWRITEBYTECODE": "1", "PYTHONNOUSERSITE": "1", "PYTHONPATH": strings.Join(packages, ":"),
+		"MAGIC":           "/usr/lib/file/magic.mgc",
+		"LD_LIBRARY_PATH": "/opt/kit/lib/" + triplet + ":/opt/kit/lib",
+		"ISF_TOOLS":       "/opt/isf", "KERNEL_SRC_DIR": "/opt/isf/source",
+		"BISON_PKGDATADIR": "/opt/isf/root/usr/share/bison",
+		"M4":               "/opt/isf/root/usr/bin/m4",
+		"CPATH":            "/opt/isf/root/usr/include:/opt/isf/root/usr/include/" + triplet,
+		"LIBRARY_PATH":     "/opt/isf/root/usr/lib/" + triplet,
+	} {
+		if err := os.Setenv(name, value); err != nil {
+			return err
+		}
+	}
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		return nil // No Python tools on this host.
+	}
+	if err := os.Mkdir("/tmp/bin", 0700); err != nil {
+		return err
+	}
+	if err := os.Symlink(python, "/tmp/bin/python"); err != nil {
+		return err
+	}
+	// Virtualenv entry points embed absolute host paths in their shebangs.
+	// Recreate only the supported commands using the mounted interpreter.
+	if len(packages) == 0 {
+		return nil
+	}
+	for name, module := range map[string]string{
+		"target-info": "dissect.target.tools.info", "target-query": "dissect.target.tools.query",
+		"target-fs": "dissect.target.tools.fs", "target-reg": "dissect.target.tools.reg",
+		"vol": "volatility3.cli", "volshell": "volatility3.cli.volshell",
+		"vmlinux-to-elf": "vmlinux_to_elf.scripts.vmlinux_to_elf",
+	} {
+		script := "#!" + python + "\nimport sys\nfrom " + module + " import main\n"
+		if name == "vol" || name == "volshell" {
+			script += "sys.argv.insert(1, '--offline')\n"
+			if _, err := os.Stat("/opt/symbols"); err == nil {
+				script += "sys.argv[1:1] = ['-s', '/opt/symbols']\n"
+			}
+		}
+		if err := os.WriteFile("/tmp/bin/"+name, []byte(script+"raise SystemExit(main())\n"), 0700); err != nil {
+			return err
+		}
+	}
+	return nil
 }

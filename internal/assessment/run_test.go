@@ -128,6 +128,12 @@ func TestSandboxAssessment(t *testing.T) {
 			if e.Activity == sandbox.Review && e.Role == "user" && strings.Contains(e.Content, brief) {
 				t.Fatal("reviewer received the examiner's questions as tasks")
 			}
+			if e.Role == "user" && e.Activity == sandbox.Analysis && !strings.HasSuffix(e.Content, coverageRequest) {
+				t.Fatal("coverage format must follow the source data")
+			}
+			if e.Role == "user" && e.Activity == sandbox.Draft && !strings.HasSuffix(e.Content, readProject(t, project, coveragePath)+"\n"+reportRequest) {
+				t.Fatal("report format must follow the verified coverage")
+			}
 			if e.Role == "call" && e.Name == "edit" {
 				edits++
 				var args map[string]string
@@ -214,7 +220,7 @@ func TestAssessmentRefusesUnreviewedChanges(t *testing.T) {
 	for _, tc := range []struct{ name, review, approved, report string }{
 		{"forged approval", "PASS", "", testReport},
 		{"failed review", "FAIL: incorrect", hash(manifestAtReview), testReport},
-		{"changed after approval", "PASS", hash(manifestAtReview), strings.Replace(testReport, "guest", "system", 1)},
+		{"changed after approval", "PASS", hash(manifestAtReview), strings.Replace(testReport, "execution.", "execution alone.", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := run{project: project, binary: binary, record: record{Inventory: inv, Metrics: Metrics{Outcome: "INCOMPLETE", GapCaught: true, ConflictCaught: true, ReviewerCaught: true, Reviews: 2, ReviewedSHA256: tc.approved}}}

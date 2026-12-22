@@ -16,12 +16,14 @@ with their defaults.
     "port": 8080,
     "auth": "bearer",
     "id": "synthetic",
+    "context_tokens": 65536,
     "inner_port": 11434
   },
   "limits": {
     "first_output": "60m",
     "item": "4h",
-    "turns": 32
+    "turns": 32,
+    "handoff_percent": 50
   },
   "sandbox": {
     "read_only_mounts": []
@@ -32,10 +34,85 @@ with their defaults.
 Only `model.host`, `model.port` and `model.id` are required. Use a hostname or
 IP address without a URL scheme, a port from 1 to 65535 and a nonblank model
 ID of at most 512 bytes. The relay port uses the same range. Time limits
-take positive Go durations such as `250ms` or `1h15m`. Turns must be a positive
-integer. The export check requires at least four turns and caps each session
-at five turns.
-Mount entries must be clean absolute paths.
+take positive Go durations such as `250ms` or `1h15m`. Mount entries must
+be clean absolute paths.
+
+`limits.item` and the 48-hour case deadline apply to practice runs.
+Live triage has no overall deadline. Each command has up to four hours.
+To request an interim report, run `touch .khadga/report-now` in the project.
+
+`limits.turns` is a positive integer (default 32). It limits practice
+sessions. The export check requires at least four turns and caps each
+session at five. In blind triage the investigator has no turn cap.
+The same setting limits attempts to complete a critic request after
+interruptions. Completed record lookups do not consume those attempts.
+
+The [investigation skill](../skills/dfir-investigation/steps/collection.md)
+guides follow-up. The analyst pursues material questions while useful
+checks remain. Live triage has no revision count. The
+[generated report exercise](go-assessment.md#full-report-exercise)
+has its own fixed correction limit.
+
+### Triage context windows
+
+Set `model.context_tokens` to the window available to the investigator
+on the server. With a separate reviewer, set `model.reviewer_context_tokens`
+for that model. Both take positive integers and default independently to
+65,536 tokens. A non-default reviewer window requires `model.reviewer_id`.
+With one model, both roles use `model.context_tokens`.
+
+Triage critics reserve a quarter of their window for reasoning and the
+reply. When space runs low, Khadga ends lookups and asks for a decision.
+If the closing request needs a shorter history, the critic and the chat
+log show which lookups it omits. The full exchanges remain in the log.
+
+`limits.handoff_percent` takes an integer from 1 to 99. At the default
+50%, a 65,536-token window triggers automatic compaction after a tool
+result brings the estimated next input to 32,768 tokens. Khadga
+also reserves room for a reply. A separate 16 MiB ceiling protects
+the relay if a serialized request grows too large.
+Leave room for replies and estimation error. Practice exercises use
+separate limits.
+
+### Reasoning effort
+
+Khadga has no default for `model.reasoning_effort`. Omit it or leave it
+empty to let the server choose. To request maximum effort on a model that
+supports it, add `"reasoning_effort": "max"` inside `model`.
+
+Use the server's own effort name, up to 64 printable ASCII characters
+without spaces. Khadga sends it unchanged as `reasoning_effort` for Chat
+Completions and `reasoning.effort` for Responses. It applies to every
+request made by that model. A server may reject or ignore an unsupported
+value. Keep the setting unchanged when resuming a project or assessment.
+
+### Optional reviewer
+
+Use `model.reviewer_id` to send reviews to a second model on the same
+gateway with the same credential. For example, add these fields inside
+`model` alongside the primary model ID.
+
+```json
+{
+  "reviewer_id": "review-model",
+  "reviewer_context_tokens": 65536,
+  "reviewer_reasoning_effort": "high"
+}
+```
+
+Omit `reviewer_reasoning_effort` for the reviewer's server default.
+Omit all three fields to use the primary model, window and effort for reviews.
+
+In triage the primary model investigates, asks for critiques and writes
+the draft. Each `review` call starts a fresh critic session. The reviewer
+can inspect any saved command output. The same selection applies to
+reviews in the practice exercises. Make sure both models may receive
+the supplied material and support the selected protocol. If the
+reviewer is unavailable, Khadga reports the failure without reassigning
+the review to the writer. Keep both selections and their effort settings
+unchanged on restart.
+
+### Connection and authentication
 
 Choose the connection and authentication independently. Both options apply
 to Responses and Chat Completions.
@@ -71,10 +148,12 @@ single JSON object up to 1 MiB and rejects duplicate or unknown fields,
 must contain no symlinks. Field names are case-sensitive. Values stay
 literal. Project settings, `local.conf` and shell expansion are ignored.
 
-Use `khadga synthetic -settings` to exercise the model ID, private relay
-port and limits against the stub. The configured upstream address and
-additional mounts are validated only. This command never connects to
-that address or mounts those paths. Independent checks get no model settings.
-For a retained run, use `khadga synthetic -settings -resume DIR` with the
-same effective settings. Restart refuses a changed model ID, relay port
-or limit and preserves the original deadline.
+Use `khadga synthetic -settings` to exercise the model ID, effort, relay
+port and limits against the stub. The command validates the upstream
+address and additional mounts without connecting to that address or
+mounting those paths. Independent checks get no model settings.
+
+Use `khadga synthetic -settings -resume DIR` with the same model ID,
+effort, relay port and limits. Restart preserves the original deadline.
+Start a fresh run after upgrading from a build that predates the effort
+setting. Earlier checkpoints use a different settings fingerprint.

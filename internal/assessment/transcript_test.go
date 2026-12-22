@@ -60,7 +60,7 @@ func TestTranscriptWrite(t *testing.T) {
 		{Turn: 1, Role: "user", Content: "Draft"},
 		{Turn: 1, Role: "reasoning", Content: "Ångström"},
 		{Turn: 1, Role: "call", ID: "c", Name: "write", Path: "a\n\x1b", Content: "x\x1b[2J\r\a\u009b\nnext"},
-		{Turn: 2, Role: "assistant", Content: "Done"},
+		{Turn: 2, Role: "assistant", Content: "Done\u202e"},
 		review,
 	}
 	for _, e := range want {
@@ -101,9 +101,9 @@ func TestTranscriptWrite(t *testing.T) {
 		}
 	}
 	text := monitor.String()
-	if strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && unicode.IsControl(r) }) ||
-		!strings.Contains(text, `"call write a\n\x1b"`) || !strings.Contains(text, "\n    next\n") ||
-		!strings.Contains(text, "    Ångström\n") || !strings.Contains(text, "[5 | session 2 | review | turn 1]") {
+	if strings.ContainsFunc(text, func(r rune) bool { return r != '\n' && unicode.IsControl(r) || r == '\u202e' }) ||
+		!strings.Contains(text, ` · call write a\n\x1b`) || !strings.Contains(text, "\n    next\n") ||
+		!strings.Contains(text, "    Ångström\n") || !strings.Contains(text, "Z #5] review · session 2 · turn 1 · user\n") {
 		t.Fatalf("unsafe or incomplete monitor text: %q", text)
 	}
 }
@@ -134,7 +134,7 @@ func TestResumeTranscript(t *testing.T) {
 		}
 		data, err := os.ReadFile(path)
 		if err != nil || !bytes.HasPrefix(data, []byte(firstEvent+"\n{\"sequence\":2,")) ||
-			bytes.Count(data, []byte{'\n'}) != 2 || !strings.Contains(monitor.String(), "[2 | session 1 | analysis") {
+			bytes.Count(data, []byte{'\n'}) != 2 || !strings.Contains(monitor.String(), "#2] analysis · session 1") {
 			t.Fatalf("tail %q: invalid resumed log %q, %v", tail, data, err)
 		}
 	}

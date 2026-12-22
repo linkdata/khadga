@@ -1,0 +1,23 @@
+# Did the program run?
+
+Choose one launch or one way a program could start. Follow it from
+configuration or request to the last observed effect.
+
+- [ ] What requested it? Check the parent, invoking account, arguments,
+  path and time. For a service, task or startup entry, identify its
+  creator, trigger, configured identity and target separately.
+- [ ] Did it start? Compare process, scheduler or service history with
+  independent launch traces such as Windows Prefetch. Check failures
+  and later retries. Treat installation, command text and linked files
+  as leads.
+- [ ] What did it do? Test the expected effect against output files,
+  system changes or process results. For remote activity, look for a
+  link between the initiating session and the receiving process.
+
+Use process identifiers within their lifetimes on the same host.
+Distinguish the caller, execution identity and any human attribution.
+For persistence, check separately whether the trigger and target
+remained usable at capture.
+
+Return the supported sequence, decisive export lines and unresolved
+steps. A successful launch can still end in failure.

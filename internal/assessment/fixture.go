@@ -16,7 +16,7 @@ import (
 
 const brief = "Which guest activities do the two disk logs describe? What do the memory byte matches establish?\n"
 
-var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel log line", "/tmp/isftest-open.txt"}
+var markers = [...]string{"ISFTEST_ENV=envmarker42", "ISFTEST-KMSG test kernel log line", guestPath}
 
 // Sources contains only the observations offered to the model.
 type Inventory struct {
@@ -83,12 +83,7 @@ func smallInput(dir *os.File, name string, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-func prepare(project, guest string) error {
-	root, err := fixtureDir(project)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
+func initFixture(root *os.File) error {
 	info, err := root.Stat()
 	if err != nil || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 		return errors.Join(err, errors.New("expected a private project"))
@@ -96,15 +91,27 @@ func prepare(project, guest string) error {
 	if _, err := root.Readdirnames(1); err != io.EOF {
 		return errors.New("expected an empty project")
 	}
+	for _, name := range []string{"evidence", "case", "report"} {
+		if err := syscall.Mkdirat(int(root.Fd()), name, 0700); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func prepare(project, guest string) error {
+	root, err := fixtureDir(project)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 	src, err := fixtureDir(guest)
 	if err != nil {
 		return err
 	}
 	defer src.Close()
-	for _, name := range []string{"evidence", "case", "report"} {
-		if err := syscall.Mkdirat(int(root.Fd()), name, 0700); err != nil {
-			return err
-		}
+	if err := initFixture(root); err != nil {
+		return err
 	}
 	ev, err := localfile.OpenAt(root, "evidence", syscall.O_DIRECTORY)
 	if err != nil {

@@ -1,4 +1,4 @@
-// Package assessment runs the generated guest exercise and a bounded text export probe.
+// Package assessment runs forensic projects and generated exercises.
 package assessment
 
 import (
@@ -28,23 +28,26 @@ const (
 )
 
 type task struct {
-	ProjectMode bool             `json:"project_mode,omitzero"`
-	Activity    sandbox.Activity `json:"activity"`
-	Probe       bool             `json:"probe,omitzero"`
-	Model       *modelTask       `json:"model,omitempty"`
+	ApprovedReport string           `json:"approved_report,omitempty"`
+	TrafficBlocked bool             `json:"traffic_blocked,omitempty"`
+	ProjectMode    bool             `json:"project_mode,omitzero"`
+	Activity       sandbox.Activity `json:"activity"`
+	Probe          bool             `json:"probe,omitzero"`
+	Model          *modelTask       `json:"model,omitempty"`
 }
 
 // Only the selected observations and the inner relay are visible here.
 type modelTask struct {
-	Session     int        `json:"session"`
-	Chat        bool       `json:"chat"`
-	ID          string     `json:"id"`
-	Port        int        `json:"port"`
-	FirstOutput int64      `json:"first_output_ns"`
-	Turns       int        `json:"turns"`
-	Prompt      string     `json:"prompt"`
-	Replay      []exchange `json:"replay,omitempty"`
-	Content     string     `json:"content,omitempty"`
+	Session         int        `json:"session"`
+	Chat            bool       `json:"chat"`
+	ID              string     `json:"id"`
+	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
+	Port            int        `json:"port"`
+	FirstOutput     int64      `json:"first_output_ns"`
+	Turns           int        `json:"turns"`
+	Prompt          string     `json:"prompt"`
+	Replay          []exchange `json:"replay,omitempty"`
+	Content         string     `json:"content,omitempty"`
 }
 
 type exchange struct {
@@ -123,7 +126,12 @@ func Worker(ctx context.Context) error {
 			return err
 		}
 		if t.Activity == sandbox.Finalize {
-			if err := verify(sandbox.Project, inv); err != nil {
+			if t.ApprovedReport != "" {
+				err = verifyReport(sandbox.Project, inv, t.ApprovedReport, t.TrafficBlocked)
+			} else {
+				err = verify(sandbox.Project, inv)
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -209,6 +217,7 @@ func (out *result) attempt(ctx context.Context, a sandbox.Activity, m *modelTask
 	}
 	defer stop()
 	client := responses.NewWithFirstOutput(url, m.ID, nil, time.Duration(m.FirstOutput))
+	client.ReasoningEffort = m.ReasoningEffort
 	if err := client.Measure(contextBudget, func(s responses.Stats) { out.Stats = &s }); err != nil {
 		return err
 	}

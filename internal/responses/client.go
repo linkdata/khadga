@@ -27,11 +27,14 @@ var (
 )
 
 type Client struct {
+	// Leave empty to omit the effort parameter on both protocols.
+	ReasoningEffort string
+
 	httpClient      *http.Client
 	baseURL         string
 	model           string
 	firstOutput     time.Duration
-	contextCapacity int
+	maxRequestBytes int
 	observe         func(Stats)
 }
 
@@ -54,7 +57,7 @@ func NewWithFirstOutput(baseURL, model string, transport http.RoundTripper, firs
 		baseURL:         baseURL,
 		model:           model,
 		firstOutput:     firstOutput,
-		contextCapacity: limits.ContextCapacity,
+		maxRequestBytes: limits.StubRequestBytes,
 	}
 }
 
@@ -80,32 +83,29 @@ func (c *Client) Turn(ctx context.Context, input, tools []jsontext.Value) ([]jso
 	if len(tools) > 1 {
 		request["parallel_tool_calls"] = false
 	}
-	return c.post(ctx, "/v1/responses", request, readMeasuredStream)
-}
-
-type streamReader func(io.Reader, func(), *Stats) ([]jsontext.Value, error)
-
-func (c *Client) post(ctx context.Context, path string, request any, read streamReader) ([]jsontext.Value, error) {
-	var stats *Stats
-	var start, last time.Time
-	if observe := c.observe; observe != nil {
-		stats, start = &Stats{}, time.Now()
-		defer func() {
-			stats.DurationNS = time.Since(start).Nanoseconds()
-			observe(*stats)
-		}()
+	if c.ReasoningEffort != "" {
+		request["reasoning"] = map[string]string{"effort": c.ReasoningEffort}
 	}
 	body, err := json.Marshal(request)
 	if err != nil {
 		return nil, err
 	}
-	if stats != nil {
-		stats.RequestBytes = len(body)
+	return c.post(ctx, "/v1/responses", body, readMeasuredStream)
+}
+
+type streamReader func(io.Reader, func(), *Stats) ([]jsontext.Value, error)
+
+func (c *Client) post(ctx context.Context, path string, body []byte, read streamReader) ([]jsontext.Value, error) {
+	var stats *Stats
+	var start, last time.Time
+	if observe := c.observe; observe != nil {
+		stats, start = &Stats{RequestBytes: len(body)}, time.Now()
+		defer func() {
+			stats.DurationNS = time.Since(start).Nanoseconds()
+			observe(*stats)
+		}()
 	}
-	// The synthetic model counts one context unit per serialized byte,
-	// including tool definitions and all replayed items. Reserve output
-	// space before sending any part of the next request.
-	if len(body) > c.contextCapacity*limits.ContextPercent/100 {
+	if len(body) > c.maxRequestBytes {
 		return nil, ErrContextLimit
 	}
 	ctx, cancel := context.WithCancelCause(ctx)

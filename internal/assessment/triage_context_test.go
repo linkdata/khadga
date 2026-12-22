@@ -1,0 +1,102 @@
+package assessment
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestTriageUsageSurvivesRestart(t *testing.T) {
+	// Measure the generated tool reply, including its JSON envelope.
+	sample := newTriageTrial(t)
+	sample.cut("tool run", 0)
+	replyTokens := estimateTokens(string(sample.state().History[2]))
+	for _, target := range []int{32_767, 32_768} {
+		replies := []string{"@" + readByte(0)}
+		if target == 32_768 {
+			replies = append(replies, summaryABC)
+		}
+		x := newTriageTrial(t, append(replies, draftABC)...)
+		x.usage = map[int][2]int{0: {target - replyTokens - 100, 100}}
+		x.cut("tool run", 0)
+		if got := x.state().NextTokens; got != target {
+			t.Fatalf("restored estimate %d, want %d", got, target)
+		}
+		m := x.draft(len(replies)+1, 1)
+		if strings.Contains(x.requests()[1], `"tool_choice":"none"`) != (target == 32_768) || m.Triage.Compactions != target-32_767 {
+			t.Fatalf("wrong compaction decision at %d tokens", target)
+		}
+	}
+}
+
+func TestTriageLocalWindow(t *testing.T) {
+	x := newTriageTrial(t, "@"+readByte(0), "@next|"+readByte(1), "Second byte read.", "done")
+
+	x.cfg.Model.ContextTokens = 262_144
+	x.usage = map[int][2]int{0: {65_000, 500}, 1: {131_000, 72}}
+	x.draft(4, 2)
+	if strings.Contains(x.requests()[1], "tool_choice") || !strings.Contains(x.requests()[2], `"tool_choice":"none"`) {
+		t.Fatal("expected compaction at half of the configured model window")
+	}
+	if x.state().Limits["context_tokens"] != 262_144 || x.state().Limits["handoff_percent"] != 50 {
+		t.Fatal("missing effective settings")
+	}
+}
+
+func TestMonitorReviewWindow(t *testing.T) {
+	x := newTriageTrial(t, `@ask:review|{"question":"Check coverage."}`,
+		`@index:read_record|{}`, "No records.", "No conclusion.")
+	x.cfg.Model.ContextTokens = 1048576
+	x.cfg.Model.ReviewerID, x.cfg.Model.ReviewerContextTokens = "critic", 262144
+	x.usage = map[int][2]int{1: {7000, 123}}
+	x.draft(4, 0)
+	monitor := x.live.String()
+	for _, part := range []string{" / 1048576 tokens", " / 262144 tokens", "previous usage 7000 in / 123 out"} {
+		if !strings.Contains(monitor, part) {
+			t.Fatalf("missing %q in request status", part)
+		}
+	}
+}
+
+func TestTriageLargeContextRestart(t *testing.T) {
+	x := newTriageTrial(t, "@"+readByte(0), "@next|"+readByte(1), "Second byte read.", "done")
+	x.cfg.Model.ContextTokens = 1 << 20
+	// Each result exceeds 1 MiB. Only the second crosses half the token window.
+	part := strings.Repeat(strings.Repeat("x", 4096)+"\n", 280)
+	x.recordOutputs(part+"first end", part+"second end")
+	x.cut("tool run", 0)
+	m := x.draft(4, 2)
+	requests := x.requests()
+	if len(requests[1]) <= 1<<20 || !strings.Contains(requests[1], "first end") || strings.Contains(requests[1], "tool_choice") {
+		t.Fatal("large result was lost or compacted before the token threshold")
+	}
+	if len(requests[2]) <= 2<<20 || !strings.Contains(requests[2], "second end") ||
+		!strings.Contains(requests[2], `"tool_choice":"none"`) || !strings.Contains(x.live.String(), "context limit") ||
+		m.Triage.Compactions != 1 || m.Limits["request_bytes"] != 16<<20 {
+		t.Fatal("expected token-driven compaction after the second result")
+	}
+}
+
+func TestTriageResultRoom(t *testing.T) {
+	record := strings.Repeat(strings.Repeat("X", 120)+"\n", 200) + "last record"
+	for _, window := range []int{8192, 65_536} {
+		x := newTriageTrial(t, "@"+readByte(0), "Read the selected output.")
+		x.recordOutputs(record)
+		x.cfg.Model.ContextTokens = window
+		x.cut("tool run", 0)
+		if window == 8192 {
+			x.replies = append(x.replies, "done")
+			x.draft(3, 1)
+		} else {
+			x.draft(2, 1)
+		}
+		answer := x.requests()[1]
+		limited := window == 8192
+		if strings.Contains(answer, "preview truncated") != limited || strings.Contains(answer, "201: last record") == limited ||
+			strings.Contains(answer, "tool_choice") != limited || estimateTokens(answer) >= window || len(answer) > maxRequestBytes {
+			t.Fatalf("unexpected result size for window %d: %d tokens", window, estimateTokens(answer))
+		}
+		if got := readProject(t, x.dir, "case/exports/turn-001.out"); !strings.Contains(got, "last record") {
+			t.Fatal("lost the undisplayed part of the export")
+		}
+	}
+}

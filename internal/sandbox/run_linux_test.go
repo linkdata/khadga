@@ -97,3 +97,32 @@ func TestCancelDetachedDescendant(t *testing.T) {
 		t.Fatalf("detached descendant still holds lock: %v", err)
 	}
 }
+
+func TestRemoveScratch(t *testing.T) {
+	outside, scratch := t.TempDir(), t.TempDir()
+	dir := filepath.Join(scratch, "work", "locked")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("private"), 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(outside, 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(dir, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0000); err != nil {
+		t.Fatal(err)
+	}
+	if err := removeScratch(scratch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(scratch); !os.IsNotExist(err) {
+		t.Fatalf("scratch remained: %v", err)
+	}
+	if info, err := os.Stat(outside); err != nil || info.Mode().Perm() != 0750 {
+		t.Fatal("cleanup followed a link")
+	}
+}

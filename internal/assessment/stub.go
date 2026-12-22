@@ -127,16 +127,16 @@ func stubWrite(prompt, observations string) (path, content string) {
 	case "Phase: check export":
 		return reviewPath, "PASS"
 	case "Phase: coverage", "Phase: coverage retry":
-		return coveragePath, "BOOT.LOG: web service on port 8080\n" +
-			"AUDIT.LOG: opened /tmp/isftest-open.txt and client session on port 4444\n" +
-			"MEMORY: ISFTEST_ENV=envmarker42 is a raw byte match only.\n"
+		return coveragePath, "BOOT.LOG: port=8080\n" +
+			"AUDIT.LOG: path=/tmp/isftest-open.txt port=4444\n" +
+			"MEMORY: ISFTEST_ENV=envmarker42\n"
 	case "Phase: draft":
 		return reportPath, "Web port: 8080\nClient port: 4444\n" +
-			"BOOT.LOG: The web service started.\nAUDIT.LOG: The guest opened /tmp/isftest-open.txt and established a client session.\n" +
+			"BOOT.LOG: guest: web service started on TCP port 8080\nAUDIT.LOG: guest: opened /tmp/isftest-open.txt | guest: client session established on TCP port 4444\n" +
 			"Limitation: Raw bytes in memory do not establish execution.\n"
 	case "Phase: review":
 		if strings.Contains(prompt, "Web port: 8081") {
-			return reviewPath, "FAIL: web port 8081, expected 8080"
+			return reviewPath, "FAIL: Web port reported=8081 expected=8080"
 		}
 		return reviewPath, "PASS"
 	}

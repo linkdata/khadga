@@ -27,10 +27,11 @@ type task struct {
 // Only the model worker receives these values. The relay always listens
 // on loopback inside the namespace, independent of the upstream host.
 type modelTask struct {
-	ID            string `json:"id"`
-	InnerPort     int    `json:"inner_port"`
-	FirstOutputNS int64  `json:"first_output_ns"`
-	Turns         int    `json:"turns"`
+	ID              string `json:"id"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	InnerPort       int    `json:"inner_port"`
+	FirstOutputNS   int64  `json:"first_output_ns"`
+	Turns           int    `json:"turns"`
 }
 
 type event struct {
@@ -108,6 +109,7 @@ func Worker(ctx context.Context) error {
 	}
 	defer closeRelay()
 	client := responses.NewWithFirstOutput(url, t.Model.ID, nil, time.Duration(t.Model.FirstOutputNS))
+	client.ReasoningEffort = t.Model.ReasoningEffort
 	var writeErr error
 	err = agent.AttemptWithLimits(ctx, client, t.Prompt, agent.Tools{Output: outputPath, Calls: limits.Calls}, t.Model.Turns, func(call agent.Call) (string, error) {
 		intent := event{Type: "intent", ID: call.ID, Turn: call.Turn, Digest: digest([]byte(call.Content))}

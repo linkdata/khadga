@@ -21,7 +21,7 @@ func scratchSettings(t *testing.T) settings.Settings {
 		t.Fatal(err)
 	}
 	const data = `{
-		"model":{"host":"upstream.invalid","port":41678,"id":"fixture/model","inner_port":23456},
+		"model":{"host":"upstream.invalid","port":41678,"id":"fixture/model","reasoning_effort":"max","inner_port":23456},
 		"limits":{"item":"2m0.5s","first_output":"15s","turns":2},
 		"sandbox":{"read_only_mounts":["/srv/host-only"]}
 	}`
@@ -43,7 +43,7 @@ func TestSettingsWorkerTask(t *testing.T) {
 	cfg := scratchSettings(t)
 	opt := Options{Settings: &cfg}
 	run := opt.config()
-	if run.model != (modelTask{ID: "fixture/model", InnerPort: 23456, FirstOutputNS: int64(15 * time.Second), Turns: 2}) {
+	if run.model != (modelTask{ID: "fixture/model", ReasoningEffort: "max", InnerPort: 23456, FirstOutputNS: int64(15 * time.Second), Turns: 2}) {
 		t.Fatalf("unexpected worker configuration: %+v", run.model)
 	}
 	var wire bytes.Buffer
@@ -89,6 +89,7 @@ func TestSandboxSettings(t *testing.T) {
 	}
 	for _, change := range []func(*settings.Settings){
 		func(c *settings.Settings) { c.Model.ID = "different" },
+		func(c *settings.Settings) { c.Model.ReasoningEffort = "" },
 		func(c *settings.Settings) { c.Model.InnerPort++ },
 		func(c *settings.Settings) { c.Limits.Turns++ },
 		func(c *settings.Settings) { c.Limits.FirstOutput++ },

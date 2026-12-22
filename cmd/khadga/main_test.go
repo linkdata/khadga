@@ -58,6 +58,10 @@ func TestAssessmentNeedsExplicitGateway(t *testing.T) {
 	for _, token := range []string{"", "\r\n", "bad\r", "two\nlines", "bad token", strings.Repeat("x", settings.MaxTokenBytes+1) + "\r\n"} {
 		for _, args := range [][]string{
 			{"-gateway"}, {"-gateway", "-chat"},
+			{"-triage", "-gateway", "-chat"},
+			{"-triage", "-kit", scratch, "-gateway", "-chat"},
+			{"-triage", "-brief", "questions.md", "-gateway", "-chat"},
+			{"assess", "-report", "-gateway", "-chat"}, {"assess", "-report", "-resume", guest, "-gateway", "-chat"},
 			{"assess", "-guest", guest, "-gateway"}, {"assess", "-export", guest, "-gateway"}, {"assess", "-resume", guest, "-gateway"},
 		} {
 			err := assess(args, strings.NewReader(token))
@@ -134,6 +138,19 @@ func TestAssessmentResume(t *testing.T) {
 	}
 }
 
+func TestReportOptions(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, args := range [][]string{
+		{"-report", "-guest", "guest"}, {"-report", "-export", "log"}, {"-report", "-keep"},
+		{"-report", "-gateway"}, {"-report", "-chat"}, {"-report", "-resume", "dir", "-gateway"},
+		{"-report", "-guest="}, {"-report", "-resume", ""},
+	} {
+		if err := assess(append([]string{"assess"}, args...), nil); err == nil || !strings.Contains(err.Error(), "usage:") {
+			t.Errorf("accepted %v: %v", args, err)
+		}
+	}
+}
+
 func TestExportOptions(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
@@ -165,7 +182,10 @@ func TestProjectOptions(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	for _, args := range [][]string{
-		{"-chat"}, {"-resume", "."}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
+		{"-chat"}, {"-resume", "."}, {"-report"}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
+		{"-triage", "-review-collection", "-gateway", "-chat"}, {"-triage", "-report", "-gateway", "-chat"},
+		{"-brief", "questions.md"}, {"-triage", "-brief=", "-gateway", "-chat"},
+		{"assess", "-resume", ".", "-review-collection", "-gateway", "-chat"},
 	} {
 		if err := assess(args, nil); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Fatalf("accepted project arguments %v: %v", args, err)
@@ -208,5 +228,42 @@ func TestSandboxProjectCLI(t *testing.T) {
 	}
 	if after, err := os.ReadFile(".khadga/chat.jsonl"); err != nil || string(after) != string(before) {
 		t.Fatal("automatic resume changed completed project chat")
+	}
+}
+
+func TestSandboxReportCLI(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if run([]string{"assess", "-report"}) != 0 {
+		t.Fatal("offline report failed")
+	}
+	base := filepath.Join(home, ".local/state/khadga/assessments")
+	dirs, err := os.ReadDir(base)
+	if err != nil || len(dirs) != 1 {
+		t.Fatalf("expected one private assessment: %v, %v", dirs, err)
+	}
+	root := filepath.Join(base, dirs[0].Name())
+	for path, want := range map[string]string{
+		"metrics.json":                 "COMPLETE_WITH_LIMITATIONS",
+		"project/report/assessment.md": "# Forensic examination report",
+	} {
+		got, err := os.ReadFile(filepath.Join(root, path))
+		if err != nil || !strings.Contains(string(got), want) {
+			t.Fatalf("missing %q in %s: %v", want, path, err)
+		}
+	}
+	chat := filepath.Join(root, "chat.jsonl")
+	before, err := os.ReadFile(chat)
+	if err != nil || len(before) == 0 {
+		t.Fatalf("missing report chat: %v", err)
+	}
+	if run([]string{"assess", "-report", "-resume", root}) != 0 {
+		t.Fatal("report resume failed")
+	}
+	if after, err := os.ReadFile(chat); err != nil || string(after) != string(before) {
+		t.Fatal("completed report resume changed the chat")
 	}
 }

@@ -32,35 +32,46 @@ func TestDefaultsAndOverrides(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Model.Scheme != "https" || cfg.Model.Auth != "bearer" ||
+	if cfg.Model.Reviewer() != cfg.Model || cfg.Model.Scheme != "https" || cfg.Model.Auth != "bearer" ||
 		cfg.Model.Host != "stub.invalid" || cfg.Model.Port != 1 || cfg.Model.ID != "synthetic" ||
-		cfg.Model.InnerPort != 11434 || cfg.Limits != (Limits{FirstOutput: time.Hour, Item: 4 * time.Hour, Turns: 32}) ||
+		cfg.Model.ReasoningEffort != "" || cfg.Model.InnerPort != 11434 || cfg.Model.ContextTokens != 65_536 ||
+		cfg.Limits != (Limits{FirstOutput: time.Hour, Item: 4 * time.Hour, Turns: 32, HandoffPercent: 50}) ||
 		len(cfg.Sandbox.ReadOnlyMounts) != 0 {
 		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
 	t.Run("all", func(t *testing.T) {
 		writeSettings(t, `{
-			"model": {"scheme":"http", "auth":"none", "host":"::1", "port":65535, "id":"a/b", "inner_port":1},
-			"limits": {"first_output":"250ms", "item":"1h15m", "turns":45},
+			"model": {"scheme":"http", "auth":"none", "host":"::1", "port":65535, "id":"a/b", "context_tokens":131072,
+				"reasoning_effort":"max", "reviewer_id":"critic", "reviewer_context_tokens":8192, "reviewer_reasoning_effort":"high", "inner_port":1},
+			"limits": {"first_output":"250ms", "item":"1h15m", "turns":45, "handoff_percent":99},
 			"sandbox": {"read_only_mounts":["/srv/reference", "/srv/read only"]}
 		}`)
 		got, err := Load()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.Model.Scheme != "http" || got.Model.Auth != "none" ||
+		if got.Model.Reviewer().ID != "critic" || got.Model.Reviewer().ReasoningEffort != "high" || got.Model.Scheme != "http" || got.Model.Auth != "none" ||
 			got.Model.Host != "::1" || got.Model.Port != 65535 || got.Model.ID != "a/b" ||
-			got.Model.InnerPort != 1 || got.Limits != (Limits{FirstOutput: 250 * time.Millisecond, Item: 75 * time.Minute, Turns: 45}) ||
+			got.Model.ContextTokens != 131_072 || got.Model.Reviewer().ContextTokens != 8192 ||
+			got.Model.ReasoningEffort != "max" || got.Model.InnerPort != 1 ||
+			got.Limits != (Limits{FirstOutput: 250 * time.Millisecond, Item: 75 * time.Minute, Turns: 45, HandoffPercent: 99}) ||
 			!slices.Equal(got.Sandbox.ReadOnlyMounts, []string{"/srv/reference", "/srv/read only"}) {
 			t.Fatalf("unexpected overrides: %+v", got)
 		}
 	})
+	t.Run("independent reviewer window", func(t *testing.T) {
+		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","context_tokens":8192,"reviewer_id":"review"},"limits":{"handoff_percent":1}}`)
+		got, err := Load()
+		if err != nil || got.Model.ContextTokens != 8192 || got.Model.Reviewer().ContextTokens != 65_536 || got.Limits.HandoffPercent != 1 {
+			t.Fatalf("unexpected context windows: %+v, %v", got, err)
+		}
+	})
 	t.Run("partial", func(t *testing.T) {
-		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","inner_port":65535},"limits":{"turns":1}}`)
+		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","inner_port":65535,"context_tokens":8192},"limits":{"turns":1}}`)
 		got, err := Load()
 		want := cfg.Limits
 		want.Turns = 1
-		if err != nil || got.Model.InnerPort != 65535 || got.Limits != want {
+		if err != nil || got.Model.InnerPort != 65535 || got.Model.Reviewer().ContextTokens != 8192 || got.Limits != want {
 			t.Fatalf("partial override lost defaults: %+v, %v", got, err)
 		}
 	})

@@ -142,7 +142,7 @@ func TestSandboxImageRunbookResumeWithGaps(t *testing.T) {
 	state := filepath.Join(dir, ".khadga")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	got, err := RunProject(ctx, dir, cfg, Options{Monitor: cancelAt{`turn 2] "tool"`, cancel}})
+	got, err := RunProject(ctx, dir, cfg, Options{Monitor: cancelAt{`turn 2 · tool`, cancel}})
 	if !errors.Is(err, context.Canceled) || got.Outcome != "INCOMPLETE" {
 		t.Fatalf("interrupt: %s %v", got.Outcome, err)
 	}

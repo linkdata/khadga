@@ -91,7 +91,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		root := privateRoot(t)
 		link := filepath.Join(root, "project", "report", "unexpected")
 		monitor := monitorFunc(func(line []byte) (int, error) {
-			if bytes.Contains(line, []byte(`"user"`)) {
+			if bytes.Contains(line, []byte(` · user`)) {
 				return len(line), os.Symlink("missing", link)
 			}
 			return len(line), nil
@@ -112,7 +112,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 	t.Run("monitor failure during intent", func(t *testing.T) {
 		root := privateRoot(t)
 		monitor := monitorFunc(func(line []byte) (int, error) {
-			if bytes.Contains(line, []byte(`"call write`)) {
+			if bytes.Contains(line, []byte(` · call write`)) {
 				return 0, syscall.ENOSPC
 			}
 			return len(line), nil
@@ -139,7 +139,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 	})
 	t.Run("lost receipt", func(t *testing.T) {
-		root := start(t, `"call write`)
+		root := start(t, ` · call write`)
 		before := checkpointFile(t, root, nil)
 		c := before.Sessions[0]
 		if c.Outcome != "pending" || !before.Phases[1].Planted {
@@ -156,7 +156,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		if _, err := Run(ctx, root, "", cfg, Options{Resume: true, Monitor: cancelAt{`| session 2 | analysis | turn 1] "user`, cancel}}); !errors.Is(err, context.Canceled) {
+		if _, err := Run(ctx, root, "", cfg, Options{Resume: true, Monitor: cancelAt{`] analysis · session 2 · turn 1 · user`, cancel}}); !errors.Is(err, context.Canceled) {
 			t.Fatal(err)
 		}
 		if info, err := os.Stat(path); err != nil || !info.ModTime().Equal(stamp) {
@@ -175,7 +175,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		root := privateRoot(t)
 		path := filepath.Join(root, "project", bashPath)
 		monitor := monitorFunc(func(line []byte) (int, error) {
-			if bytes.Contains(line, []byte(`"call bash`)) {
+			if bytes.Contains(line, []byte(` · call bash`)) {
 				return len(line), os.WriteFile(path, []byte("prior"), 0600)
 			}
 			return len(line), nil
@@ -193,7 +193,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 	})
 	t.Run("changed shell intent", func(t *testing.T) {
-		root := start(t, `"call bash`)
+		root := start(t, ` · call bash`)
 		checkpointFile(t, root, func(r *record) {
 			call := &r.Replay[0].Output[0]
 			*call = bytes.Replace(*call, []byte(bashCommand), []byte(bashCommand+" -N 16"), 1)
@@ -207,9 +207,9 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 	})
 	for _, change := range []string{"partial shell export", "changed export tail", "changed shell replay", "forged shell preview"} {
 		t.Run(change, func(t *testing.T) {
-			label := `| session 2 | analysis | turn 1] "tool"`
+			label := `] analysis · session 2 · turn 1 · tool`
 			if change == "partial shell export" {
-				label = `"call bash`
+				label = ` · call bash`
 			}
 			root := start(t, label)
 			project := filepath.Join(root, "project")
@@ -248,7 +248,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		})
 	}
 	t.Run("lost edit receipt", func(t *testing.T) {
-		root := start(t, `"call edit`)
+		root := start(t, ` · call edit`)
 		before := checkpointFile(t, root, nil)
 		c := before.Sessions[4]
 		if c.Outcome != "pending" || c.Requests != 2 || len(before.Replay) != 2 ||
@@ -279,7 +279,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 	})
 	for _, change := range []string{"partial edit", "stale draft", "changed read replay", "changed edit replay"} {
 		t.Run(change, func(t *testing.T) {
-			root := start(t, `"call edit`)
+			root := start(t, ` · call edit`)
 			path := filepath.Join(root, "project", reportPath)
 			before := checkpointFile(t, root, nil)
 			want := before.Sessions[2].Content
@@ -310,7 +310,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		})
 	}
 	t.Run("partial write", func(t *testing.T) {
-		root := start(t, `"call write`)
+		root := start(t, ` · call write`)
 		path := filepath.Join(root, "project", coveragePath)
 		if err := os.WriteFile(path, []byte("partial"), 0600); err != nil {
 			t.Fatal(err)
@@ -323,7 +323,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 	})
 	t.Run("reserved turn lost in flight", func(t *testing.T) {
-		root := start(t, `"tool"`)
+		root := start(t, ` · tool`)
 		checkpointFile(t, root, func(r *record) {
 			// The remaining acknowledgement requests never got replies.
 			r.Sessions[0].Requests = cfg.Limits.Turns
@@ -337,7 +337,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 	})
 	t.Run("changed replay", func(t *testing.T) {
-		root := start(t, `"call write`)
+		root := start(t, ` · call write`)
 		checkpointFile(t, root, func(r *record) {
 			r.Sessions[0].ID = "unrelated"
 		})
@@ -349,7 +349,7 @@ func TestSandboxAssessmentRecovery(t *testing.T) {
 		}
 	})
 	t.Run("deadlines and settings", func(t *testing.T) {
-		root := start(t, `"call write`)
+		root := start(t, ` · call write`)
 		changed := cfg
 		changed.Limits.Turns++
 		if _, err := Run(t.Context(), root, "", changed, Options{Resume: true}); err == nil {

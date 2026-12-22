@@ -13,12 +13,13 @@ import (
 )
 
 const (
-	bootRow    = "BOOT.LOG: web service on port 8080\n"
-	auditRow   = "AUDIT.LOG: opened /tmp/isftest-open.txt and client session on port 4444\n"
-	memoryRow  = "MEMORY: raw bytes contain ISFTEST_ENV=envmarker42\n"
+	bootRow    = "BOOT.LOG: port=8080\n"
+	auditRow   = "AUDIT.LOG: path=/tmp/isftest-open.txt port=4444\n"
+	memoryRow  = "MEMORY: ISFTEST_ENV=envmarker42\n"
 	testTable  = bootRow + auditRow + memoryRow
 	testReport = "Web port: 8080\nClient port: 4444\n" +
-		"BOOT.LOG: The guest started a web service.\nAUDIT.LOG: The guest opened /tmp/isftest-open.txt and established a client session.\n" +
+		"BOOT.LOG: guest: web service started on TCP port 8080\n" +
+		"AUDIT.LOG: guest: opened /tmp/isftest-open.txt | guest: client session established on TCP port 4444\n" +
 		"Limitation: Raw byte matches cannot prove execution.\n"
 )
 
@@ -27,8 +28,10 @@ func TestCoverageRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, table := range map[string]string{
-		"wrong source":         strings.Replace(testTable, "port 8080", "port 8080 and a client session on port 4444", 1),
-		"memory only":          strings.Replace(testTable, "port 8080", "port 8080 and "+markers[0], 1),
+		"wrong source":         strings.Replace(testTable, "port=8080", "port=4444", 1),
+		"memory only":          strings.Replace(testTable, "port=8080", "port=8080 "+markers[0], 1),
+		"extra port":           strings.Replace(testTable, "port=4444", "port=4444 port=8080", 1),
+		"offset as port":       strings.Replace(testTable, "port=4444", "offset=4444", 1),
 		"missing boot":         auditRow + memoryRow,
 		"missing memory":       bootRow + auditRow,
 		"duplicate":            testTable + bootRow,
@@ -52,14 +55,20 @@ func TestReportConsistency(t *testing.T) {
 	if err := consistent(testReport); err != nil {
 		t.Fatal(err)
 	}
+	// Numbers in the explanation are not ports. Its meaning is for review.
+	withOffset := strings.Replace(testReport, "Raw byte matches", "Raw byte matches and the audit log at offset 0x1000", 1)
+	if err := consistent(withOffset); err != nil {
+		t.Fatal(err)
+	}
 	for name, report := range map[string]string{
-		"conflict in prose":       strings.Replace(testReport, "web service.", "web service on port 8081.", 1),
-		"wrong source for client": strings.Replace(testReport, "web service.", "web service and a client session on port 4444.", 1),
-		"missing client activity": strings.Replace(testReport, " and established a client session", "", 1),
+		"altered quote":           strings.Replace(testReport, "TCP port 8080", "TCP port 8081", 1),
+		"wrong source for client": strings.Replace(testReport, "web service started on TCP port 8080", "client session established on TCP port 4444", 1),
+		"missing client activity": strings.Replace(testReport, " | guest: client session established on TCP port 4444", "", 1),
 		"missing fields":          "Web port: 8080\n",
 		"wrong client port":       strings.Replace(testReport, "4444", "5555", 1),
 		"wrong path":              strings.Replace(testReport, "open.txt", "other.txt", 1),
 		"empty limitation":        strings.Split(testReport, "Limitation:")[0] + "Limitation: \n",
+		"appended coverage":       testReport + testTable,
 		"conflicting answer":      testReport + "Web port: 9000\n",
 	} {
 		if err := consistent(report); err == nil {
@@ -134,7 +143,7 @@ func TestVerifyCitations(t *testing.T) {
 		"evidence/serial.log": "extra line\n" + serial,
 		"case-brief.md":       brief + "Another question.\n",
 		coveragePath:          memoryRow + bootRow + auditRow,
-		reportPath:            strings.Replace(testReport, "guest", "system", 1),
+		reportPath:            strings.Replace(testReport, "execution.", "execution alone.", 1),
 		manifestPath:          want + "extra\n",
 		reviewPath:            "FAIL: reconsider the evidence\n",
 	} {

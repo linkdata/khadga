@@ -31,8 +31,11 @@ func (opt Options) config() runConfig {
 		s = *opt.Settings
 	}
 	return runConfig{
-		model: modelTask{ID: s.Model.ID, InnerPort: s.Model.InnerPort, FirstOutputNS: int64(s.Limits.FirstOutput), Turns: s.Limits.Turns},
-		item:  s.Limits.Item,
+		model: modelTask{
+			ID: s.Model.ID, ReasoningEffort: s.Model.ReasoningEffort, InnerPort: s.Model.InnerPort,
+			FirstOutputNS: int64(s.Limits.FirstOutput), Turns: s.Limits.Turns,
+		},
+		item: s.Limits.Item,
 	}
 }
 

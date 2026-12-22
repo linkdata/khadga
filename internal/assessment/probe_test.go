@@ -75,14 +75,14 @@ func startProbe(t *testing.T, label string) (string, record) {
 }
 
 func TestSandboxProbeReplay(t *testing.T) {
-	root, r := startProbe(t, `turn 1] "tool"`)
+	root, r := startProbe(t, `turn 1 · tool`)
 	cfg := settings.Defaults()
 	if len(r.Replay) != 1 || r.Sessions[0].Requests != 1 || !r.Metrics.Probe || r.Metrics.Limits["calls"] != 3 || r.Metrics.Limits["turns"] != 5 {
 		t.Fatal("missing first receipt or incorrect probe budget")
 	}
 	project := filepath.Join(root, "project")
 	path := filepath.Join(project, findingPath)
-	for i, label := range []string{`turn 2] "tool"`, `turn 3] "call write`, `turn 3] "tool"`} {
+	for i, label := range []string{`turn 2 · tool`, `turn 3 · call write`, `turn 3 · tool`} {
 		ctx, cancel := context.WithCancel(t.Context())
 		_, err := Run(ctx, root, "", cfg, Options{Resume: true, Monitor: cancelAt{label, cancel}})
 		cancel()
@@ -140,7 +140,7 @@ func TestSandboxProbeInvalidReplay(t *testing.T) {
 		"source":           nil,
 	} {
 		t.Run(name, func(t *testing.T) {
-			root, _ := startProbe(t, `turn 2] "tool"`)
+			root, _ := startProbe(t, `turn 2 · tool`)
 			if mutate != nil {
 				checkpointFile(t, root, mutate)
 			} else if err := os.WriteFile(filepath.Join(root, "project", "evidence", exportName(0)), []byte(sample+"extra\n"), 0600); err != nil {
@@ -157,7 +157,7 @@ func TestSandboxProbeInvalidReplay(t *testing.T) {
 }
 
 func TestSandboxProbeDisconnect(t *testing.T) {
-	root, r := startProbe(t, `turn 3] "tool"`)
+	root, r := startProbe(t, `turn 3 · tool`)
 	// Drop the stream after an accepted write, before the final answer.
 	cfg := settings.Defaults()
 	s := probeWithModel(t, root, r, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -187,7 +187,7 @@ func TestProbeBudget(t *testing.T) {
 }
 
 func TestProbeRefusesUncitedWrite(t *testing.T) {
-	root, r := startProbe(t, `turn 2] "tool"`)
+	root, r := startProbe(t, `turn 2 · tool`)
 	s := run{record: r}
 	var err error
 	s.root, err = fixtureDir(root)
@@ -251,7 +251,7 @@ func TestSandboxCoverageRetry(t *testing.T) {
 			root := privateRoot(t)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			_, err := Run(ctx, root, "", cfg, Options{Exports: generatedExports(t, a, b), Monitor: cancelAt{`turn 2] "tool"`, cancel}})
+			_, err := Run(ctx, root, "", cfg, Options{Exports: generatedExports(t, a, b), Monitor: cancelAt{`turn 2 · tool`, cancel}})
 			if !errors.Is(err, context.Canceled) {
 				t.Fatal(err)
 			}
@@ -284,7 +284,7 @@ func TestSandboxCoverageRetry(t *testing.T) {
 			defer cancel2()
 			var monitor io.Writer
 			if mode == "resume" {
-				monitor = cancelAt{`"tool_error"`, cancel2}
+				monitor = cancelAt{` · tool_error`, cancel2}
 			}
 			s := probeWithModel(t, root, r, replies, monitor)
 			err = s.coverExports(ctx, cfg.Limits.Item)
@@ -328,7 +328,7 @@ func TestSandboxCoverageRetry(t *testing.T) {
 
 func TestSandboxCoverageReviewResume(t *testing.T) {
 	for _, changed := range []bool{false, true} {
-		root, r := startProbe(t, `| review | turn 1] "tool"`)
+		root, r := startProbe(t, `] review · session 2 · turn 1 · tool`)
 		if r.Outcome != "INCOMPLETE" || r.Reviews != 1 || r.Sessions[1].Requests != 1 || r.Sessions[1].Content != "PASS" {
 			t.Fatal("missing review receipt")
 		}

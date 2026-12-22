@@ -27,7 +27,7 @@ type isolated struct {
 // Each attempt gets its own loopback stub and two-hop relay. Neither is
 // started for validation or a restart with no model work remaining.
 func (w *isolated) attempt(ctx context.Context, prompt string) error {
-	return w.withStub(ctx, prompt, stub{omit: w.Omit, id: w.cfg.model.ID})
+	return w.withStub(ctx, prompt, stub{omit: w.Omit, id: w.cfg.model.ID, effort: w.cfg.model.ReasoningEffort})
 }
 
 func (w *isolated) withStub(ctx context.Context, prompt string, handler http.Handler) error {

@@ -15,30 +15,33 @@ project at a time. No run ID or resume flag is needed.
 | `evidence/` | Original files. A read-only worker inventories the tree in filename order, including nested files. |
 | Top-level `*.md` and `*.txt` | Optional examiner instructions, questions and context. |
 | `case/inventory.json` | Source IDs, names relative to `evidence/`, byte counts and SHA-256 digests. |
-| `case/progress.md` and `case/exports/` | Per-image checks and verified files for the generated image exercise. |
+| `case/progress.md` | Triage commands and links to the checklist and critiques, or per-image checks during practice. |
+| `case/exports/` | Generated image records or captured triage output. |
+| `case/reviews/` | Saved questions, optional file snapshots and replies from triage critics. |
 | `case/findings.md` and `case/review.md` | Findings and fresh review for text coverage. |
-| `report/` | Reserved for later report work. |
+| `case/triage.md` | Automated draft from the submitted file or a direct answer. |
 | `.khadga/` | Private checkpoint, ordered chat and metrics. Keep this directory intact. |
+| `.khadga/work/` | Persistent working directory for blind triage commands, mounted at `/work`. |
 
-Use regular files with UTF-8 filenames. Links and special files are
+Use regular evidence files with UTF-8 filenames. Links and special files are
 rejected. Files stay in place. The inventory includes at most 10,000 files
 and must fit in 8 MiB of JSON. Preserve evidence provenance separately.
 
 **Text coverage** runs when the entire evidence set fits the
 [export limits](#check-export-coverage). Project mode also accepts a single
 record. The model sees source IDs and all records. Look up an ID in the
-inventory and count lines from one in that file. For ordinary disk images,
-mixed binary and text evidence, empty files and oversized inputs, Khadga
-inventories the entire set, explains why it stopped and makes no model
-requests. To examine selected text exports separately, use the scratch
-command below.
+inventory and count lines from one in that file. By default Khadga stops
+after inventory for ordinary disk or memory images, mixed binary and text
+evidence, empty files and oversized inputs. It explains why and makes no
+model requests. Use `-triage` for one raw image or
+[check selected text exports](#check-export-coverage) separately.
 
-### Blind disk triage
+### Blind disk and memory triage
 
-This exploratory mode uses one raw working copy in a fresh private project.
-Verify that copy against the source before use. The configured Chat Completions
-server must be permitted to receive evidence from **anywhere on the disk**.
-The model decides which tools to run and what to read.
+Use a fresh private project with **one raw disk or memory image**. Verify
+the working copy against its source. The model chooses what to read and
+can write Bash and Python scripts. The configured Chat Completions server
+must be permitted to receive data from **anywhere in the image**.
 
 Put the copy in `evidence/` as the only evidence file. The sandbox
 presents it as `/project/evidence/image.raw` to hide the original filename. Run from
@@ -50,27 +53,190 @@ khadga -triage -gateway -chat -kit /absolute/path/to/trusted/tools
 
 Omit `-kit` to use the available system tools alone. In bearer mode, pipe
 the credential to stdin. Keep the tool installation outside the project.
-The [development guide](development.md#triage-tools) describes the layout.
+See [host setup](host-setup.md) for installation and sandbox checks.
 
-Khadga checks a short list of known utilities in a read-only Linux sandbox.
-The initial message contains the image path and the names of the tools
-that passed. The tool interface describes arguments and output limits.
-Project guidance, other case files and previous conversations are excluded.
-Every invocation gets a fresh sandbox with no model connection or shell.
-Khadga sends numbered previews to the model and saves each command's
-combined output in `case/exports/`. Check the status, truncation notices
-and SHA-256 digest in `.khadga/chat.jsonl` before using an export.
+Blind triage starts with a [target survey](../skills/dfir-investigation/steps/targets.md).
+The model gets the anonymous image path, available tools, command limits
+and a short checklist. It maps the capture, asks a critic to check the
+list and leaves one next check in `/work/progress.md`. A text reply
+hands the files to a fresh [investigation session](../skills/dfir-investigation/SKILL.md).
+The model can read procedure and source guides as needed. Bash can
+also use utilities on the sandbox's `PATH`. By default, project guidance,
+other case files and previous conversations stay out of the initial prompt. The
+tools work offline. For memory analysis, put any available Volatility
+symbols in the kit's `symbols/` directory.
 
-Watch the terminal or follow `.khadga/chat.jsonl` as the model works.
-Khadga compares the image size and SHA-256 before and after the session.
-`TRIAGE_DRAFT` means that at least one tool succeeded, the model supplied
-an answer and the image check passed. Read `case/triage.md` alongside
-the exports. Verify all claims independently. This pilot issues no
-completion marker and has no automatic review. It is a single session.
-If interrupted, preserve its files and use a fresh project for a new run.
-The default 32 turns include the answer. A context limit can shorten
-the session. When comparing with an independent examination, distinguish
-records visible in a preview from unexamined evidence or omitted lines.
+**For a question-directed examination**, add `-brief questions.md`.
+This starts the investigator directly so the brief can limit collection.
+Name the question, allowed sources and any time range. For example,
+“Using event logs alone, did the last remote connection resume an
+existing session? Give the record locations and any uncertainty.”
+The skill asks for a direct answer to a focused question. Check the
+commands in `case/progress.md` to see which sources the model used.
+The brief guides the investigator and leaves the whole image readable.
+Use one nonempty UTF-8 file of up to 8 KiB in the project root. Give its
+visible filename ending in `.md` or `.txt`, without a directory or link.
+Khadga includes its name, digest and contents in the investigator's prompt
+and private chat, including after compaction. The critic sees only what
+the investigator submits and the saved records it opens. The file itself
+is never mounted. Keep the same brief and option on resume. To follow up
+on a blind result, start a separate project with a verified image copy.
+
+**Follow the investigation in `case/progress.md`.** The investigator
+keeps a [first pass table](../skills/dfir-investigation/steps/questions.md)
+with one observation or blocker per question, supporting lines and
+leads to revisit. An initial observation may answer only part of a question.
+The [working checklists](../skills/dfir-investigation/references/checks.md)
+can branch into linked files. For instance, a persistence question
+could lead to separate checks on task registration and execution.
+Look for the next task, evidence for completed checks, blocked reads
+and follow-ups. The investigator can add, reopen and reorder checks.
+Look for earlier work on the same lead before repeating a search.
+A completed check can leave a question unanswered.
+Compare the original target list in the first inventory review with the
+updated notes sent for coverage review.
+
+The investigator can edit `.khadga/work/progress.md` and keep detailed
+notes, scripts and drafts alongside it. Filenames are up to the
+investigator. Saving a file has no effect on which task runs next.
+
+Use the work numbers to find commands in the private chat. A reference
+such as `turn-001:3` means line 3 in `case/exports/turn-001.out`.
+Check the underlying records and the scope of any negative searches.
+
+Each command gets a fresh Linux sandbox with read-only access to the
+image, committed exports in `/project/case/exports/` and saved critiques
+in `/project/case/reviews/`. The sandbox provides a
+`/project/case/exports.tsv` index with command status and digests.
+There is no model connection or procfs.
+
+Commands start in `/work`. Files there persist across calls, sessions
+and reboots. For example, the analyst can run
+`mmls /project/evidence/image.raw > list` and later `grep -i sector list`.
+The worker's home and `/tmp` reset for each command.
+
+Protect `.khadga/work/` as sensitive case data. Tools can leave symbolic
+links there. Never follow them on the host. Keep the checklist and files
+submitted for review as regular files. Hard links, special files,
+inaccessible directories or changes to the private directory's permissions
+can block the next mount.
+Treat working files as untrusted. Never execute recovered programs or
+scripts. Verify leads against the image and cite original records.
+
+Monitor free space on the project volume and under `/var/tmp`. There are
+no CPU, memory or disk quotas. An abrupt shutdown can leave private
+temporary files under `/var/tmp`.
+
+Khadga saves combined output in `case/exports/`. Each triage command has
+up to four hours and 128 MiB of output. Tool discovery has 15 minutes.
+Live triage has no overall deadline. Keep an eye on model usage and
+progress through the checklist.
+
+The model sees all selected text
+that fits the remaining token budget and the 16 MiB transport ceiling. For larger
+results it can repeat the same command with `start` to continue at a
+line number or `match` to filter by regular expression. These options
+can reuse the latest successful export after verification. An ordinary
+repeat runs again and may see changes to `/work`. The model can also
+read any previous export directly, including partial output from failed commands.
+
+A header such as `complete lines=1-3,5` describes what was shown.
+It makes no judgement about the value of those lines. References help
+locate records. Khadga accepts the analyst's answer with or without them.
+Check the command, status, truncation notices and SHA-256 digest in
+`.khadga/chat.jsonl`. A successful command can simply print a working
+note. Trace each observation back to evidence.
+
+Watch the terminal or follow `.khadga/chat.jsonl`. Investigation sessions
+have no turn cap. At the [context threshold](settings.md#triage-context-windows)
+Khadga asks for a short working note with tools disabled. The note
+should start with the active question, working file and next step,
+including the stopping condition when known. The analyst continues
+in a fresh context with the checklist, note and recent result when they
+fit. A long index stays in `/work/progress.md`. A large result may
+become an export path and line number. Check summaries against the
+original chat and exports.
+
+An invalid function name or argument in a complete call returns a tool
+error so the investigator can try again.
+
+### Critiques and the draft
+
+During the same investigation the model can call `review` to ask a
+[fresh critic](settings.md#optional-reviewer) a question. It can include
+a snapshot of one UTF-8 text file from `/work`. The critic can search
+saved command output with `read_record`, including uncited records,
+failed commands and lines the investigator never displayed. A critic
+can select a passage with `start` and `end` (inclusive line numbers)
+before filtering with `match`. Khadga checks the entire export's digest
+even for a one-line lookup. The critic has no shell, write access or
+direct access to the image.
+
+Inspect `case/reviews/1.request.md` and `case/reviews/1.reply.md` together,
+then repeat for each numbered review. The
+investigator receives the reply and its path, or just the path for a
+large reply. For a full investigation the skill suggests three checks
+during collection.
+
+1. **During the survey**, a [target critic](../skills/dfir-investigation/steps/target-critic.md)
+   checks the listings for missed targets and unsupported inferences.
+   The investigator then uses the [standing questions](../skills/dfir-investigation/steps/questions.md)
+   to choose checks and revise the plan as evidence emerges.
+2. **After the first deeper check**, the investigator asks a fresh
+   [critic](../skills/dfir-investigation/steps/critic.md) to check one
+   claim against the cited records. Later reviews use this same guide,
+   each with a fresh context.
+3. **Before synthesis**, a [coverage review](../skills/dfir-investigation/steps/collection.md)
+   compares the checks performed with the scope, original inventory
+   and saved records. Check
+   whether gaps and failed reads are visible in the conclusions.
+
+For a focused request a single review can suffice. The investigator
+can correct an omission, refute an objection with evidence or explain
+what remains unknown. The skill calls for continued work while there
+is a feasible check that could materially change the answer. The
+[report guidance](../skills/dfir-investigation/steps/report.md) suggests
+checking individual findings before drafting and then reviewing
+the whole report. One critique can cover a narrow answer. The chat
+records the actual exchanges. The analyst can verify a wording or
+citation fix directly against the records.
+
+**To request an interim report**, open another terminal in the same
+project and run `touch .khadga/report-now`. Leave this file empty.
+Khadga passes a fixed request to the analyst on its next turn and
+repeats it while the file remains. A command or review already underway
+can finish. The request survives compaction and restart. You can see
+delivery in the monitor and `.khadga/chat.jsonl`.
+
+The analyst can use saved records and working files to finish the report.
+The request asks the analyst to stop collecting and identify unfinished
+checks. It cannot guarantee the model will comply. Submission ends the
+investigation. To pause and continue later, interrupt with Ctrl+C instead.
+
+**At `TRIAGE_DRAFT`, open `case/triage.md`.** The investigator can edit
+a report in sections, request critiques and call `submit_report` with
+just the filename. Khadga saves the submitted version even if the working
+file changes later. A direct text answer from the investigator also
+ends triage. The initial survey cannot submit a report unless the
+examiner asks for an interim draft.
+Khadga saves it even if the investigator skipped review or supplied no
+citations. Check claims against the evidence, including source coverage,
+time zones, alternative explanations and unresolved objections. Only
+the examiner can authorize release.
+
+To practice the reporting process on generated records, use the separate
+[full report exercise](#full-report-exercise). It cannot process this
+investigation.
+
+**After an interruption**, repeat the same triage command in the same
+project. Supply a fresh credential if required. Leave the image, tool kit,
+settings, compiled skills, exports and review files unchanged. Khadga
+can restore a missing status view from its checkpoint. A conflicting
+edit to `case/progress.md` stops recovery. A disconnected model request
+can be retried. If a command left an export
+without a saved receipt, preserve the project for inspection. Repeating
+the command could duplicate a write in `/work`. Use a fresh project for a
+changed skill or checkpoint format.
 
 ### Generated image runbook
 
@@ -107,6 +273,10 @@ release class on each row. Neither outcome releases a report. A failed
 review or an integrity error leaves the run `INCOMPLETE`.
 
 ### Examiner guidance
+
+Automatic selection applies to text coverage and the generated image
+runbook. [Triage](#blind-disk-and-memory-triage) reads only a file explicitly
+selected with `-brief`.
 
 Khadga lists the selected files before the first request. Use visible,
 regular UTF-8 files ending in lowercase `.md` or `.txt`, up to 16 files and
@@ -249,17 +419,21 @@ retention policy.
 
 ## Practice assessment checks
 
-1. After a valid three-row submission the harness drops the audit row.
+1. The model supplies three rows with the web port, audit path and client
+   port, and literal memory assignment. Khadga checks these fields against
+   the generated fixture and deliberately drops the audit row.
    The retry prompt omits the audit log. To recover the client port, the
    model must call `bash` with the assigned disk inspection command before
    writing the three rows. The command dumps the disk from the first
    audit sector into `project/case/exports/audit.hex`. The model sees the
    first 200 lines or 16 KiB, whichever comes first. The full export stays
    on disk with `-keep`. This tool is exclusive to the guest retry.
-2. The harness changes the valid draft's web port from 8080 to 8081.
-   The consistency check and an independent reviewer must identify the
-   conflict. The report has a separate line for each log so the checker can
-   reject a client session attributed to the boot log.
+2. The five-line draft has two port fields, one exact excerpt per log
+   and a sentence explaining the limits of memory matches. The harness
+   checks the fields and excerpts, then changes the web port from 8080 to
+   8081. Both the checker and a fresh review session must catch the
+   conflict. The reviewer evaluates the explanation. The program checks
+   that the explanation is present.
 3. Session five gets the review and source observations. It must read
    `report/assessment.md` before calling `edit`. The old text must match
    exactly once. Only the web port may change. A missing or ambiguous
@@ -272,13 +446,71 @@ retention policy.
    supervisor checks the result, saves the decision in `run.json` and writes
    `case/REPORT_DONE`. An incomplete exercise earns no marker.
 
+## Full report exercise
+
+Run `khadga assess -report` for a scripted offline example. To test a
+[private model](#use-a-private-model) with Chat Completions, run
+
+```sh
+khadga assess -report -gateway -chat
+```
+
+In bearer mode, pipe the credential to stdin. This command creates
+its own small FAT12 disk, NUL-delimited sample and readiness log. It
+keeps the project in the private assessment directory printed at startup.
+It accepts no case evidence or guest directory. Blind triage stays separate.
+
+Read `project/report/assessment.md` and compare it with the original
+records under `project/evidence/`. The logs describe file access and a
+client session. Can you identify the peer or establish a transfer?
+The exercise withholds the network capture. Look for gap `G1` in the
+answer to Q3, limitations, coverage and gap table.
+
+| Under `project/` | What to check |
+|---|---|
+| `case-brief.md`, `case/observations.txt`, `case/scope.txt` | Questions, exact citations and the blocked check |
+| `report/draft-N.md`, `case/review-N.md` | Each version and its independent session verdict |
+| `case/review-N.sha256`, `report/cited-files.sha256` | Verified inputs and outputs for each review and the final report |
+| `case/REPORT_DONE` | Automated exercise outcome and date, separate from examiner authorization |
+
+The binary embeds the [report skill](../skills/findings-report/SKILL.md)
+and [template](../skills/findings-report/report-template.md). The writer
+and reviewer use separate sessions. Only the exercise reviewer receives
+the `PASS` or `REVISE` instructions. By default they use the same model.
+You can [select another reviewer](settings.md#optional-reviewer) on the
+same gateway. Each receives the checked records. One correction is
+allowed. The final reviewer sees both versions to check the amendment.
+Neither reviewer receives prior chat or the earlier verdict.
+The offline example scripts a passing review.
+
+In the private chat, a `format_check` entry comes from Khadga. It
+identifies a missing field, broken reference or mismatched excerpt.
+A finding that combines earlier observations may cite their IDs or
+the gap record without copying the excerpts again. A `REVISE` verdict
+comes from the reviewer. For example, G1 explains why a transfer
+remains undetermined. It cannot establish that no transfer occurred.
+
+The expected outcome is `COMPLETE_WITH_LIMITATIONS` with an inconclusive
+verdict. A missing mandatory result, failed final review or changed
+citation leaves the exercise `INCOMPLETE`. Keep every version. A model
+pass alone cannot issue the marker. Verify the conclusions yourself.
+
+After interruption, repeat the command with `-resume DIR` using the
+private assessment directory, its original settings and the same
+gateway flags. A completed restart rechecks the files without another
+model request.
+
 ## Monitor and retain the chat
 
 The CLI prints metrics as JSON on stdout. It shows the private run directory
 and a readable monitor on stderr. Watch each prompt as it is submitted,
 then follow returned reasoning, assistant text, calls, injected changes
 and tool results as turns complete. Partial stream fragments cannot
-authorize writes. The monitor escapes terminal controls.
+authorize writes. The monitor escapes terminal controls. Each header
+shows UTC time, event number, activity, session, turn and role. During
+triage, compare the input estimate with the current model's window.
+Previous usage comes from the preceding response in that session when
+the provider reports token counts.
 
 Khadga retains one ordered `chat.jsonl` in the project’s `.khadga/`
 directory. Scratch assessments use a private directory under
@@ -353,9 +585,14 @@ alone. Exit code `-1` means the process never started or died by signal.
 Each turn records the serialized request size, stream and largest event
 sizes, time to first meaningful output, longest pause, disconnects, usage
 and visible `<think>` tags. First output includes connection setup, queueing
-and any unstreamed reasoning. Unavailable usage counters are zero. Reported
-tokens describe actual requests. They do not reveal loaded context capacity.
-The independent input guard is 80% of 64 KiB of serialized JSON.
+and any unstreamed reasoning. A reported `cached_input_tokens` count is part
+of `input_tokens`. Subtract it to find the uncached input for that request.
+If the field is absent, cache usage is unknown. All input tokens occupy
+context. Other unavailable usage counters are zero. Reported usage does
+not reveal the model's context capacity or the price of a request.
+In blind triage, compare the input estimates in the chat's `request` entries
+with server usage in `.khadga/metrics.json`. The synthetic exercise has a
+separate input limit of 80% of 64 KiB of serialized JSON.
 
 A completed guest run through a gateway supplies `suggested_limits`.
 It multiplies peak time to first output and slowest item time by four,

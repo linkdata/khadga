@@ -90,8 +90,8 @@ func TestSandboxAssessmentResume(t *testing.T) {
 	var receipt record
 	// No legitimate write occurs between a tool result and the next pause.
 	for i, activity := range sessions {
-		prefix := fmt.Sprintf(`| session %d | %s | turn `, i+1, activity)
-		label := prefix + `1] "`
+		prefix := fmt.Sprintf(`] %s · session %d · turn `, activity, i+1)
+		label := prefix + `1 · `
 		path := filepath.Join(project, destination(activity))
 		before, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -113,10 +113,10 @@ func TestSandboxAssessmentResume(t *testing.T) {
 			if err := os.Chtimes(export, stamp, stamp); err != nil {
 				t.Fatal(err)
 			}
-			label = prefix + `2] "`
+			label = prefix + `2 · `
 		} else if activity == sandbox.Fix {
 			runUntil(label + "tool")
-			label = prefix + `2] "`
+			label = prefix + `2 · `
 		}
 		runUntil(label + "call")
 		if data, err := os.ReadFile(path); !bytes.Equal(data, before) || err != nil && !errors.Is(err, os.ErrNotExist) {

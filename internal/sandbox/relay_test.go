@@ -29,6 +29,8 @@ func TestRelayTargets(t *testing.T) {
 }
 
 func TestRelayRequestBoundary(t *testing.T) {
+	const prefix = `{"input":"`
+	atLimit := prefix + strings.Repeat("x", 16<<20-len(prefix)-2) + `"}`
 	var calls atomic.Int32
 	upstream := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
@@ -44,6 +46,9 @@ func TestRelayRequestBoundary(t *testing.T) {
 			w.WriteHeader(http.StatusTemporaryRedirect)
 			return
 		}
+		if string(body) != atLimit {
+			t.Errorf("unexpected upstream body of %d bytes", len(body))
+		}
 		io.WriteString(w, "data: {}\n\n")
 	}))
 	handler := relayHandler(upstream.Client().Transport, modelPath)
@@ -55,9 +60,9 @@ func TestRelayRequestBoundary(t *testing.T) {
 		{"POST", chatPath, "{}", 403},
 		{"POST", modelPath + "?query", "", 403},
 		{"POST", "http://stub.invalid" + modelPath, "", 403},
-		{"POST", modelPath, strings.Repeat("x", 1<<20+1), 413},
+		{"POST", modelPath, atLimit, 200},
+		{"POST", modelPath, atLimit + " ", 413},
 		{"POST", modelPath, "redirect", 502},
-		{"POST", modelPath, "{}", 200},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
 		req.Header.Set("Authorization", "untrusted")

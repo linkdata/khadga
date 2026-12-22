@@ -5,19 +5,15 @@ small text exports. It runs on Linux. The default model is an offline stub.
 
 ## Install
 
-Use Linux on amd64 or arm64 with [bubblewrap and user namespaces](docs/development.md#linux-sandbox).
-From the checkout, build once with Go 1.27.3.
-
-```sh
-CGO_ENABLED=0 GOPROXY=off GOTOOLCHAIN=local go install -buildvcs=false ./cmd/khadga
-export PATH="$(go env GOPATH)/bin:$PATH"
-```
+[Prepare a Linux host](docs/host-setup.md) on amd64 or arm64. The guide
+covers installation, optional disk and memory tools, and offline checks.
+Run `khadga synthetic` to verify the sandbox before opening a case.
 
 ## Start or resume a project
 
 Use one private directory per investigation, outside the checkout.
-Put originals in `evidence/`. Optional `.md` and `.txt` files directly in
-the project root give the model instructions, questions and context.
+Put originals in `evidence/`. For the default workflow, optional `.md` and
+`.txt` files in the project root give the model instructions and context.
 
 Try this offline example with generated records.
 
@@ -46,10 +42,19 @@ read `.khadga/chat.jsonl` later.
 
 [Text coverage](docs/go-assessment.md#project-folders) currently accepts
 up to eight small files totalling 8 KiB. Ordinary disk images receive an
-inventory by default. A separate [blind triage pilot](docs/go-assessment.md#blind-disk-triage)
-lets the model choose read-only tools for a single raw image. Before selecting a
-[private model](docs/go-assessment.md#use-a-private-model), make sure the
-guidance and all evidence records may be shared with it.
+inventory by default.
+
+For [blind triage](docs/go-assessment.md#blind-disk-and-memory-triage) of
+one raw disk or memory image, configure a [private model](docs/settings.md)
+authorized to receive any data from the image. Run `khadga -triage -gateway -chat`.
+For a blind run, a short survey hands off to the investigator. To start
+directly with examiner questions, add `-brief questions.md` and place
+that file in the project root. Other project notes stay out of triage.
+Follow `case/progress.md`. To request an interim report, run
+`touch .khadga/report-now` in the same project from another terminal.
+At **TRIAGE_DRAFT**, check `case/triage.md` against
+the evidence and inspect any critiques in `case/reviews/`. Only the examiner
+can authorize release.
 
 [Assessment guide](docs/go-assessment.md) · [Settings](docs/settings.md) ·
 [Development and tests](docs/development.md) · [Software inventory](docs/go-sbom.md)

@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"slices"
 	"syscall"
+	"time"
 	"unicode/utf8"
 
 	"github.com/linkdata/khadga/internal/localfile"
@@ -166,9 +167,13 @@ func inspectProject(project string) (Inventory, error) {
 // Lock the actual project before deciding whether this is a first start.
 // A missing checkpoint in an existing state directory is a conflict.
 func RunProject(ctx context.Context, project string, cfg settings.Settings, opt Options) (Metrics, error) {
+	return runProject(ctx, project, cfg, opt, triageOps{now: time.Now, execute: sandbox.Run})
+}
+
+func runProject(ctx context.Context, project string, cfg settings.Settings, opt Options, ops triageOps) (Metrics, error) {
 	var s run
 	s.Outcome = "INCOMPLETE"
-	if opt.Resume || len(opt.Exports) != 0 {
+	if opt.Resume || len(opt.Exports) != 0 || opt.FullReport || opt.Brief != "" && !opt.Triage {
 		return s.Metrics, errors.New("invalid project options")
 	}
 	if err := opt.checkGateway(cfg.Model); err != nil {
@@ -213,7 +218,7 @@ func RunProject(ctx context.Context, project string, cfg settings.Settings, opt 
 		}
 	}
 	if opt.Triage {
-		return s.triage(ctx, root, cfg, opt)
+		return s.triage(ctx, cfg, opt, ops)
 	}
 	s.Guidance, err = readGuidance(dir)
 	if err != nil {
@@ -286,12 +291,21 @@ func (s *run) initProject(ctx context.Context, turns int) error {
 	return errors.Join(dir.Sync(), s.projectDir.Sync())
 }
 
-func checkStateFiles(dir *os.File) error {
-	names, err := dir.Readdirnames(4)
+func checkStateFiles(dir *os.File, triage bool) error {
+	names, err := dir.Readdirnames(6)
 	if err != nil && err != io.EOF {
 		return err
 	}
 	for _, name := range names {
+		if triage && name == "work" {
+			continue // Opened and pinned separately by triage.
+		}
+		if triage && name == reportMarker {
+			if _, err := reportRequested(dir); err != nil {
+				return err
+			}
+			continue
+		}
 		if name != "run.json" && name != "chat.jsonl" && name != "metrics.json" {
 			return fmt.Errorf("unexpected private project file %q", name)
 		}

@@ -1,6 +1,7 @@
 package responses
 
 import (
+	"bytes"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
@@ -34,6 +35,85 @@ func checkChatJSON(t *testing.T, data jsontext.Value, expected string) {
 	got, want := data.Clone(), jsontext.Value(expected)
 	if got.Canonicalize() != nil || want.Canonicalize() != nil || string(got) != string(want) {
 		t.Errorf("got %s, want %s", data, expected)
+	}
+}
+
+func TestChatTextRequest(t *testing.T) {
+	client := Chat{New("http://stub.invalid", "stub", transportFailure{io.EOF})}
+	for _, effort := range []string{"", "max"} {
+		client.ReasoningEffort = effort
+		body, err := client.TextRequest("Review.\nUntrusted output.")
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := `{"model":"stub","messages":[{"role":"user","content":"Review.\nUntrusted output."}],
+			"stream":true,"store":false,"stream_options":{"include_usage":true}`
+		if effort != "" {
+			want += `,"reasoning_effort":"max"`
+		}
+		checkChatJSON(t, body, want+"}")
+	}
+	if body, err := client.TextRequest("  "); err == nil || body != nil {
+		t.Fatal("accepted a blank review")
+	}
+}
+
+func TestChatDecisionRequest(t *testing.T) {
+	input := []jsontext.Value{
+		jsontext.Value(`{"role":"user","content":"Start."}`),
+		jsontext.Value(`{"type":"function_call","call_id":"c","name":"read","arguments":"{}","reasoning_content":"first"}`),
+		jsontext.Value(`{"type":"function_call_output","call_id":"c","output":"untrusted\nresult"}`),
+	}
+	tools := []jsontext.Value{jsontext.Value(`{"type":"function","name":"read"}`)}
+	sent := make(chan []byte, 2)
+	server := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		sent <- got
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, chatDelta(`{"content":"ok"}`)+chatStop+chatDone)
+	}))
+	client := Chat{New(server.URL, "stub", server.Client().Transport)}
+	client.ReasoningEffort = "max"
+	var stats []Stats
+	if err := client.Measure(limits.StubRequestBytes, func(s Stats) { stats = append(stats, s) }); err != nil {
+		t.Fatal(err)
+	}
+	const decision = "Return a decision."
+	base, err := client.Request(input, tools, decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input[0] = jsontext.Value(`{"content":"Start.","role":"user"}`)
+	if replay, err := client.Request(input, tools, decision); err != nil || !bytes.Equal(base, replay) {
+		t.Fatalf("rebuilding the same request changed its digest: %v", err)
+	}
+	checkChatJSON(t, base, `{"model":"stub","reasoning_effort":"max","tool_choice":"none","parallel_tool_calls":false,
+		"messages":[{"role":"user","content":"Start."},{"role":"assistant","content":"","reasoning_content":"first",
+		"tool_calls":[{"id":"c","type":"function","function":{"name":"read","arguments":"{}"}}]},
+		{"role":"tool","tool_call_id":"c","content":"untrusted\nresult"},{"role":"user","content":"Return a decision."}],
+		"tools":[{"type":"function","function":{"name":"read"}}],"stream":true,"store":false,"stream_options":{"include_usage":true}}`)
+	body, err := client.Request(input, tools, decision+strings.Repeat("x", 52428-len(base)))
+	if err != nil || len(body) != 52428 {
+		t.Fatalf("request size %d, %v", len(body), err)
+	}
+	if out, err := client.Send(t.Context(), body); err != nil || len(out) != 1 {
+		t.Fatalf("exact limit: %s, %v", out, err)
+	}
+	over, err := client.Request(input, tools, decision+strings.Repeat("x", 52429-len(base)))
+	if err != nil || len(over) != 52429 {
+		t.Fatalf("request size %d, %v", len(over), err)
+	}
+	if _, err := client.Send(t.Context(), over); !errors.Is(err, ErrContextLimit) {
+		t.Fatalf("oversized request: %v", err)
+	}
+	if len(sent) != 1 || !bytes.Equal(<-sent, body) {
+		t.Fatal("wire body differs from measured request")
+	}
+	if len(stats) != 2 || stats[0].RequestBytes != len(body) || stats[1].RequestBytes != len(over) {
+		t.Fatalf("stats %+v", stats)
 	}
 }
 
@@ -189,6 +269,13 @@ func TestChatRejectsInvalidReplay(t *testing.T) {
 	}
 }
 
+func TestReadChatReportsTokenLimit(t *testing.T) {
+	wire := chatDelta(`{"content":"unfinished"}`) + strings.Replace(chatStop, "stop", "length", 1) + chatDone
+	if out, err := readChat(strings.NewReader(wire), func() {}, nil); out != nil || err == nil || !strings.Contains(err.Error(), "token limit") {
+		t.Fatalf("expected a token limit error with no accepted output, got %v, %v", out, err)
+	}
+}
+
 func TestReadChatRejectsInvalidTurn(t *testing.T) {
 	const part = `{"index":0,"id":"c","type":"function","function":{"name":"write","arguments":"{}"}}`
 	call := chatDelta(`{"tool_calls":[` + part + `]}`)
@@ -243,5 +330,22 @@ func TestReadChatRejectsInvalidTurn(t *testing.T) {
 				t.Fatalf("got %s, %v, disconnect %t", got, err, stats.Disconnect)
 			}
 		})
+	}
+}
+
+func TestCachedInputTokens(t *testing.T) {
+	for value, want := range map[string]int{"0": 0, "35": 35, "null": -1, "-1": -1, "43": -1, `"bad"`: -1} {
+		usage := strings.Replace(chatUsage, `"prompt_tokens":42`, `"prompt_tokens":42,"prompt_tokens_details":{"cached_tokens":`+value+`}`, 1)
+		var s Stats
+		_, err := readChat(strings.NewReader(chatDelta(`{"content":"ok"}`)+chatStop+usage+chatDone), func() {}, &s)
+		if err != nil || s.InputTokens != 42 || s.OutputTokens != 17 || (s.CachedInputTokens == nil) != (want < 0) ||
+			s.CachedInputTokens != nil && *s.CachedInputTokens != want {
+			t.Fatalf("cached_tokens %s: %+v, %v", value, s, err)
+		}
+	}
+	var s Stats
+	s.completed(jsontext.Value(`{"input_tokens":42,"input_tokens_details":{"cached_tokens":32}}`), nil)
+	if s.CachedInputTokens == nil || *s.CachedInputTokens != 32 || s.InputTokens != 42 {
+		t.Fatal("missing Responses API cache count")
 	}
 }

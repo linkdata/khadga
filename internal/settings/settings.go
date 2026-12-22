@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -21,18 +22,33 @@ import (
 )
 
 const (
-	localFile     = ".config/khadga/local.json"
-	maxSize       = 1 << 20
-	MaxTokenBytes = 8192
+	localFile            = ".config/khadga/local.json"
+	maxSize              = 1 << 20
+	MaxTokenBytes        = 8192
+	defaultContextTokens = 65_536
 )
 
 type Model struct {
-	Scheme    string `json:"scheme"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Auth      string `json:"auth"`
-	ID        string `json:"id"`
-	InnerPort int    `json:"inner_port"`
+	Scheme                  string `json:"scheme"`
+	Host                    string `json:"host"`
+	Port                    int    `json:"port"`
+	Auth                    string `json:"auth"`
+	ID                      string `json:"id"`
+	ContextTokens           int    `json:"context_tokens"`
+	ReasoningEffort         string `json:"reasoning_effort,omitempty"`
+	ReviewerID              string `json:"reviewer_id,omitempty"`
+	ReviewerContextTokens   int    `json:"reviewer_context_tokens"`
+	ReviewerReasoningEffort string `json:"reviewer_reasoning_effort,omitempty"`
+	InnerPort               int    `json:"inner_port"`
+}
+
+// Reviewer keeps the gateway and selects the reviewer's own context and effort.
+func (m Model) Reviewer() Model {
+	if m.ReviewerID != "" {
+		m.ID, m.ReasoningEffort = m.ReviewerID, m.ReviewerReasoningEffort
+		m.ContextTokens = m.ReviewerContextTokens
+	}
+	return m
 }
 
 type Settings struct {
@@ -44,16 +60,18 @@ type Settings struct {
 }
 
 type Limits struct {
-	FirstOutput time.Duration `json:"first_output"`
-	Item        time.Duration `json:"item"`
-	Turns       int           `json:"turns"`
+	FirstOutput    time.Duration `json:"first_output"`
+	Item           time.Duration `json:"item"`
+	Turns          int           `json:"turns"`
+	HandoffPercent int           `json:"handoff_percent"`
 }
 
 // Defaults leaves the required, host-specific values unset.
 func Defaults() Settings {
 	var s Settings
-	s.Model = Model{Scheme: "https", Auth: "bearer", InnerPort: 11434}
-	s.Limits = Limits{FirstOutput: limits.FirstOutput, Item: limits.Item, Turns: limits.Turns}
+	s.Model = Model{Scheme: "https", Auth: "bearer", InnerPort: 11434,
+		ContextTokens: defaultContextTokens, ReviewerContextTokens: defaultContextTokens}
+	s.Limits = Limits{FirstOutput: limits.FirstOutput, Item: limits.Item, Turns: limits.Turns, HandoffPercent: 50}
 	return s
 }
 
@@ -183,7 +201,7 @@ func (m Model) validateServer() error {
 	return nil
 }
 
-// CheckGateway never stores the token in settings or the run revision.
+// CheckGateway never stores the token in settings or the run identity.
 func (m Model) CheckGateway(token string) error {
 	if err := m.validateServer(); err != nil {
 		return err
@@ -195,16 +213,33 @@ func (m Model) CheckGateway(token string) error {
 	return nil
 }
 
+func validateSelection(prefix, id, effort string, contextTokens int) error {
+	switch {
+	case contextTokens < 1 || contextTokens > math.MaxInt/100:
+		return fmt.Errorf("%scontext_tokens: expected 1 to %d", prefix, math.MaxInt/100)
+	case strings.TrimSpace(id) == "" || strings.ContainsRune(id, 0):
+		return errors.New(prefix + "id: required nonblank model identifier")
+	case len(id) > 512:
+		return errors.New(prefix + "id: exceeds 512 bytes")
+	case len(effort) > 64 || strings.IndexFunc(effort, func(r rune) bool { return r < '!' || r > '~' }) >= 0:
+		return errors.New(prefix + "reasoning_effort: expected up to 64 printable ASCII characters without spaces")
+	}
+	return nil
+}
+
 func (s Settings) validate(path string) error {
 	if err := s.Model.validateServer(); err != nil {
 		return err
 	}
+	if err := validateSelection("model.", s.Model.ID, s.Model.ReasoningEffort, s.Model.ContextTokens); err != nil {
+		return err
+	}
+	if s.Model.ReviewerID != "" || s.Model.ReviewerReasoningEffort != "" || s.Model.ReviewerContextTokens != defaultContextTokens {
+		if err := validateSelection("model.reviewer_", s.Model.ReviewerID, s.Model.ReviewerReasoningEffort, s.Model.ReviewerContextTokens); err != nil {
+			return err
+		}
+	}
 	switch {
-	case strings.TrimSpace(s.Model.ID) == "" || strings.ContainsRune(s.Model.ID, 0):
-		return errors.New("model.id: required nonblank model identifier")
-	// Even a fully escaped identifier must fit the bounded worker task.
-	case len(s.Model.ID) > 512:
-		return errors.New("model.id: exceeds 512 bytes")
 	case s.Model.InnerPort < 1 || s.Model.InnerPort > 65535:
 		return errors.New("model.inner_port: expected 1 to 65535")
 	case s.Limits.FirstOutput <= 0:
@@ -213,6 +248,8 @@ func (s Settings) validate(path string) error {
 		return errors.New("limits.item: expected a positive duration")
 	case s.Limits.Turns < 1:
 		return errors.New("limits.turns: expected a positive integer")
+	case s.Limits.HandoffPercent < 1 || s.Limits.HandoffPercent > 99:
+		return errors.New("limits.handoff_percent: expected 1 to 99")
 	}
 	for i, mount := range s.Sandbox.ReadOnlyMounts {
 		if !filepath.IsAbs(mount) || filepath.Clean(mount) != mount || strings.ContainsRune(mount, 0) {

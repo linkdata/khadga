@@ -30,7 +30,7 @@ func TestContextBudget(t *testing.T) {
 		io.WriteString(w, completedEvent(finalMessage))
 	}))
 	client := New(server.URL, "stub", server.Client().Transport)
-	client.contextCapacity = 1001 // floor(80%) = 800 serialized bytes
+	client.maxRequestBytes = 800
 	for _, size := range []int{799, 800, 801} {
 		replay := strings.Replace(result, `""`, `"`+strings.Repeat("x", size-len(base))+`"`, 1)
 		input := []jsontext.Value{jsontext.Value(streamCall), jsontext.Value(replay)}

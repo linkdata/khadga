@@ -5,6 +5,9 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -111,11 +114,32 @@ func TestSandboxProjectKeylessHTTP(t *testing.T) {
 	}
 	cfg := settings.Defaults()
 	cfg.Model.Scheme, cfg.Model.Auth, cfg.Model.ID = "http", "none", "fixture"
-	url, closeStub, err := startStub(cfg.Model.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := netip.MustParseAddrPort(strings.TrimPrefix(url, "http://"))
+	cfg.Model.ReasoningEffort = "high"
+	cfg.Model.ReviewerID, cfg.Model.ReviewerReasoningEffort = "reviewer", "low"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, err := io.ReadAll(r.Body)
+		var body struct {
+			Reasoning map[string]string `json:"reasoning"`
+			Input     []struct {
+				Content string `json:"content"`
+			} `json:"input"`
+		}
+		if err != nil || json.Unmarshal(data, &body) != nil || len(body.Input) == 0 {
+			t.Error("invalid Responses request")
+			return
+		}
+		id, effort := cfg.Model.ID, cfg.Model.ReasoningEffort
+		if strings.HasPrefix(body.Input[0].Content, probeReview) {
+			id, effort = cfg.Model.ReviewerID, cfg.Model.ReviewerReasoningEffort
+		}
+		if body.Reasoning["effort"] != effort {
+			t.Error("wrong Responses reasoning effort")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(data))
+		assessmentStub(id).ServeHTTP(w, r)
+	}))
+	addr := netip.MustParseAddrPort(strings.TrimPrefix(server.URL, "http://"))
 	cfg.Model.Host, cfg.Model.Port = addr.Addr().String(), int(addr.Port())
 	files := map[string]string{"evidence/events": "port=3051\n"}
 	dir := projectWith(t, files)
@@ -125,7 +149,7 @@ func TestSandboxProjectKeylessHTTP(t *testing.T) {
 	wrong := cfg
 	wrong.Model.ID = "other"
 	rejected, rejectErr := RunProject(t.Context(), projectWith(t, files), wrong, opt)
-	closeStub()
+	server.Close()
 	if err != nil || !got.Gateway || got.Outcome != probePassed {
 		t.Fatalf("keyless HTTP: %s %v", got.Outcome, err)
 	}
@@ -137,7 +161,7 @@ func TestSandboxProjectKeylessHTTP(t *testing.T) {
 	if err != nil || !got.Gateway || got.Outcome != probePassed || readProject(t, dir, ".khadga/chat.jsonl") != chat {
 		t.Fatalf("completed gateway restart: %s %v", got.Outcome, err)
 	}
-	for _, mode := range []string{"offline", "https", "bearer"} {
+	for _, mode := range []string{"offline", "https", "bearer", "effort", "reviewer", "reviewer effort"} {
 		changed, options := cfg, opt
 		switch mode {
 		case "offline":
@@ -146,6 +170,12 @@ func TestSandboxProjectKeylessHTTP(t *testing.T) {
 			changed.Model.Scheme = "https"
 		case "bearer":
 			changed.Model.Auth, options.Token = "bearer", "fixture"
+		case "effort":
+			changed.Model.ReasoningEffort = ""
+		case "reviewer":
+			changed.Model.ReviewerID = "another"
+		case "reviewer effort":
+			changed.Model.ReviewerReasoningEffort = ""
 		}
 		if m, err := RunProject(t.Context(), dir, changed, options); err == nil || m.Outcome != "INCOMPLETE" {
 			t.Errorf("resumed with changed gateway mode %s", mode)
@@ -166,7 +196,7 @@ func TestSandboxProjectRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	got, err := RunProject(ctx, dir, cfg, Options{Monitor: monitorFunc(func(b []byte) (int, error) {
-		if bytes.Contains(b, []byte(`turn 3] "call write`)) {
+		if bytes.Contains(b, []byte(`turn 3 · call write`)) {
 			cancel()
 		}
 		return monitor.Write(b)

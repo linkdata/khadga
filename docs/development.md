@@ -1,6 +1,7 @@
 # Development and tests
 
-See the [examiner’s guide](../README.md) for text exports and the
+See [host setup](host-setup.md) for packages and installation,
+the [examiner’s guide](../README.md) for text exports and the
 [practice assessment](go-assessment.md#run-a-practice-assessment) for the six-session exercise.
 Use the [settings reference](settings.md) to test custom limits.
 
@@ -28,40 +29,232 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 
 ## Triage tools
 
-The [blind triage pilot](go-assessment.md#blind-disk-triage) checks
-the [candidate list](../internal/assessment/triage_command.go) before
-offering a command to the model. The same read-only mounts and executable
-selection apply during discovery and execution. Khadga checks startup
-using help, version output or a file identification test. A successful
-probe cannot guarantee support for a particular filesystem or plugin.
+For [one raw disk or memory image](go-assessment.md#blind-disk-and-memory-triage),
+Khadga probes [known commands](../internal/assessment/triage_command.go)
+in the same environment used for analysis. Passing a startup check does
+not guarantee support for a filesystem or plugin. The model can call
+listed programs directly, run `python3 -c`, or use `bash -c` with any
+installed utility on the sandbox's `PATH`. Bash enables `pipefail` by
+default. In the shell, `python` resolves to `python3` when available.
+Never execute code recovered from evidence.
 
-System commands come from `/usr/bin`. An optional trusted directory
-can supply either or both of the following.
+The optional `-kit DIR` must be a dedicated trusted directory outside
+the project. Keep credentials, private configuration and case data out
+of it. Khadga mounts these components read-only when present.
 
-- Dissect in `venv/lib` with `venv/bin/python3` linked to an interpreter
-  that has its standard library under the same prefix in `lib/`.
-- Sleuth Kit utilities in `root/usr/bin` with libraries in `root/usr/lib`
-  or its architecture-specific Linux subdirectory.
+| Under `DIR` | Available in the worker |
+|---|---|
+| `venv/lib` | Dissect in `/opt/venv/lib` for `target-info`, `target-query`, `target-fs` and `target-reg` |
+| `volatility3/lib` | `/opt/volatility3/lib` for Volatility 3 (`vol`, offline by default) and `vmlinux-to-elf` when installed |
+| `root/usr/bin`, `root/usr/lib` | Sleuth Kit binaries and libraries in `/opt/kit/bin` and `/opt/kit/lib` |
+| `linux-isf/scripts`, `linux-isf/tests/validate_isf.py`, `linux-isf/bin/dwarf2json`, `linux-isf/root/usr`, `linux-isf/source` | Linux symbol tools and offline source under `/opt/isf/` with the same relative paths |
+| `symbols/` | Prepared symbols in `/opt/symbols/`, automatically included in the kit's `vol` search path |
 
-Use a dedicated environment without case data, keys or private configuration.
-Only the selected executable and library trees are mounted. Commands
-receive literal argument vectors. The supervisor handles the gateway
-and retains stdout and stderr together outside the tool sandbox.
+Each Python environment needs a `bin/python3` pointing to an interpreter
+with its standard library under the same prefix in `lib/`. Both must
+resolve to the same interpreter when installed together. The worker sees
+the host Python at `/usr/bin/python3` or a dedicated kit runtime at
+`/opt/python/bin/python3`. For Linux symbol preparation with
+`ksrc_build.py`, `isf_merge.py` and `check_candidate.py`, see
+`$ISF_TOOLS/scripts/GUIDE.md` inside the worker when installed.
 
-Set `KHADGA_TEST_KIT` to the absolute path of this installation with
-`KHADGA_SANDBOX_TEST=1` to exercise the optional tools on generated data.
-The gateway tests use a local stub. The pilot caps each export at 128 MiB
-and each preview at 40 lines or 1,350 bytes of text. Tool processes get
-pipes, `TERM=dumb` and `NO_COLOR=1`. Some tools still emit colors. Previews strip ANSI
-styling before filtering, escape other terminal controls in text and mark
-binary lines. The export and its hash cover the original bytes. Regular expressions
-skip lines exceeding the 64 KiB scan buffer and report the skipped count.
-Tool failures and partial output are marked in the transcript. A subsequent
-request with a different filter or starting line runs the command again.
-The model gets a single session. It can submit one command per turn,
-with at most 4 KiB of JSON arguments. The last turn requests text only.
-Khadga also asks for the answer early when the serialized history nears
-the request limit. These limits are experimental.
+Discovery fingerprints the named tools and mounted kit, including sources.
+Keep the host environment stable too. The fingerprint cannot cover every
+OS dependency or command invoked by a script.
+
+### Triage commands and exports
+
+The triage analyst uses `run`. It takes `program` and an
+array of literal `args`. The model can call it once per turn with up to
+1 MiB of JSON arguments. Linux limits each argument, including a `bash -c`
+script, to 32 pages including the terminating NUL. Khadga returns a tool
+error for oversized commands so the model can split a write across calls.
+Each call starts in `/work`, the only writable
+directory that persists across calls. Use absolute paths to read the
+image at `/project/evidence/image.raw`, committed outputs in
+`/project/case/exports/` and critiques in `/project/case/reviews/`.
+The worker's read-only `/project/case/exports.tsv` lists each output's
+status, program, size and SHA-256.
+For example, this call counts lines in the first export.
+
+```json
+{"program":"bash","args":["-c","wc -l < /project/case/exports/turn-001.out"]}
+```
+
+An ordinary repeat runs again because `/work` can change. A nonempty
+`match` or `start` greater than one can reuse the latest successful
+export for the same program and arguments. Check the command and exit status
+when interpreting partial output.
+
+Tool discovery has 15 minutes. A triage command has up to four hours
+and 128 MiB of combined stdout and stderr. A command timeout produces
+a failed export. The analyst can try a narrower check.
+The supervisor captures and hashes the original bytes outside the sandbox.
+It sends all selected text when it fits the remaining model context and
+the relay's 16 MiB limit on the serialized request. For larger results,
+continue at the indicated source line with `start`, narrow the selection
+with `match` or process the export directly in a new command.
+
+Tools get pipes, `TERM=dumb` and `NO_COLOR=1`. Previews strip ANSI styling
+before filtering, escape other terminal controls and mark binary lines.
+A single oversized line may appear clipped for diagnosis. Regex filters
+skip individual lines of 1 MiB or longer. The full export stays available.
+A header such as `complete lines=1-3,5` describes the display. Command
+status and guide access are recorded separately. The skill treats failed
+output as a lead and asks for a successful evidence read to confirm the
+observation. Reprinting an export or a note cannot verify the claim.
+
+### Investigation skill
+
+Blind triage opens with the anonymous image path, available programs,
+the [target survey](../skills/dfir-investigation/steps/targets.md) and its
+checklist. The analyst gets `run` and `review`. A text reply commits a
+`handoff` event and ends the survey. Khadga records the assignment in
+the checkpoint so that a restart or compaction during the survey keeps
+the survey instructions. The handoff opens a fresh
+[investigation session](../skills/dfir-investigation/SKILL.md) with
+access to the working files, exports and reviews. Only the private log
+retains the survey conversation. An explicit `-brief` starts directly
+with the investigator. An examiner's interim request enables submission
+even during the survey.
+
+The method adapts [Cloudflare’s unit review](https://github.com/cloudflare/security-audit-skill/blob/main/skills/security-audit/UNIT-REVIEW.md)
+to forensic questions. The investigator decides how to divide the work,
+which leads to pursue and when to seek a critique. It uses `run` for
+commands, `review` for a fresh critic and `submit_report` for the
+finished file.
+
+The [procedure](../skills/dfir-investigation/steps) and
+[reference guides](../skills/dfir-investigation/references) are available
+on demand. For example, call `run` with
+`{"program":"cat","args":["/skills/dfir-investigation/references/survey.md"]}`.
+The [Windows guide](../skills/dfir-investigation/references/windows.md)
+links to [session analysis](../skills/dfir-investigation/references/windows-sessions.md)
+and [file history](../skills/dfir-investigation/references/windows-files.md).
+Name the full sandbox path to each new guide in the instructions that
+lead to it. `TestSandboxDFIRGuides` checks reachability offline and
+verifies read-only delivery across a restart in the Linux sandbox.
+The investigator can also consult `/skills/findings-report/SKILL.md` and
+`/skills/findings-report/report-template.md`. Both skills are embedded,
+mounted read-only on request and covered by the run identity.
+
+Khadga seeds `/work/progress.md` once. The investigator can edit it,
+keep notes by topic and start a draft at any point. Files in `/work`
+carry context across sessions. Khadga never schedules tasks from them.
+The supervisor renders `case/progress.md` from the checkpoint, including
+the active role, context use, commands and review links.
+
+The investigator writes the report in sections and calls `submit_report`
+with a file under `/work`. Khadga checks the path like a review attachment
+and commits a snapshot before publishing `case/triage.md`. A later edit to
+the working file cannot change the submitted draft. A direct text answer
+in the investigation session also ends triage. Text is never interpreted
+as a file path.
+The automated draft requires examiner review. The separate
+[generated report exercise](go-assessment.md#full-report-exercise)
+has its own report checks and release marker.
+
+### Automatic context compaction and recovery
+
+A complete, uniquely identified call with an unknown function or bad
+arguments gets a tool error. The analyst can retry. No command runs
+and no export is created. Incomplete streams authorize no action.
+
+After a command or critic lookup, Khadga adds an estimate for the new result to the
+provider's reported input and output tokens. Without usable counts it
+[estimates the serialized request](../internal/assessment/triage_context.go).
+Compare the `request` events in `.khadga/chat.jsonl` with reported usage
+in `.khadga/metrics.json`.
+
+At `context_tokens × handoff_percent / 100` (32,768 tokens by default),
+Khadga asks the analyst for a short working note with tools disabled.
+It can compact earlier to leave reply space or avoid sending a serialized
+request over 16 MiB. The opening prompt can exceed the soft threshold. See
+[triage context windows](settings.md#triage-context-windows).
+
+A compaction keeps the current assignment.
+The session number identifies the active conversation. Each compaction
+opens a new analyst session. Reviews also get their own session numbers,
+then control returns to the previous analyst session. Resuming a checkpoint
+can continue the same session.
+
+Khadga includes the progress index, working note and latest exchange
+as space permits, up to 8 KiB each. For large results it can include
+an export path and starting line or the saved review path. If a new
+note is unusable, it labels any previous note it includes as possibly
+outdated. Inspect `compaction` events
+for omissions. The private chat retains complete replies. Investigation
+has no cumulative turn, session or time limit.
+
+The checkpoint records request reservations, command intents and results.
+Restart verifies the project, chat, exports and reviews, then continues
+the pending action. It can repair an interrupted chat append or status
+update and restore missing committed review files. Conflicting edits
+require inspection. Protect the project directory. Checksums alone cannot
+authenticate a checkpoint against someone able to replace the entire record.
+
+### Explicit review requests
+
+An investigator can request a [critique](go-assessment.md#critiques-and-the-draft)
+with a question and optionally one file. For example,
+
+```json
+{"question":"Does the session record establish direction?","file":"/work/logons.md"}
+```
+
+Khadga snapshots a readable, nonempty regular UTF-8 file under `/work`
+without following links. The question and snapshot must fit the
+reviewer's context and request limit. The investigator can retry an
+oversized submission with a smaller excerpt.
+
+The investigator waits while a fresh [critic](../skills/dfir-investigation/steps/critic.md)
+examines the submission. Its only tool, `read_record`, lists saved
+command outputs with `{}` or selects lines with a request such as
+`{"file":"turn-001.out","start":4,"match":"user"}`. The critic can
+check lines the investigator never displayed, including partial output
+from failed commands. It has no shell or direct access to `/work`.
+When the review window fills, Khadga requests a final answer. If the last
+lookup makes that request too large, it omits that exchange and keeps
+earlier lookups. If it was the only lookup, the critic has just the
+original submission. The monitor and chat show the closing instruction
+and any omission.
+
+The checkpoint preserves the suspended investigator, review request
+and completed lookups. A committed reply survives interruption before
+delivery. The investigator can read `/project/case/reviews/N.request.md`
+and `N.reply.md`. The tool returns the reply and its path, or just a
+reference if the reply is too large. Khadga leaves the text unparsed.
+The skill guides follow-up and revisions. See [settings](settings.md)
+for reviewer selection.
+
+The supervisor checks for an empty regular file named `.khadga/report-now`
+before each analyst request. This location is outside the worker mounts.
+The fixed user instruction goes into that request and the private chat.
+It leaves tool use available for reading notes and submitting the draft.
+It stays out of critic requests and compaction summaries.
+
+### Triage tests
+
+Run the scripted tests with a loopback server and generated data.
+
+```sh
+go test ./internal/assessment -run '^Test(DFIR|Triage|Critic)'
+```
+
+For isolated commands on generated data, set `KHADGA_SANDBOX_TEST=1`
+and run the full suite above. Set
+`KHADGA_TEST_KIT` to the absolute kit path for optional tool tests.
+With the kernel source mirror and build tools installed, run the
+optional offline build separately. It checks one object's donor types
+before the worker discards its build directory.
+
+```sh
+KHADGA_SANDBOX_TEST=1 KHADGA_TEST_KIT=/absolute/path/to/trusted/tools \
+  KHADGA_TEST_KERNEL_TAG=v4.9.337 go test -count=1 -timeout=15m \
+  -run '^TestSandboxTriageKernelBuild$' ./internal/assessment
+```
+
+These tests need no private model settings.
 
 ## Test one runbook item
 
@@ -184,9 +377,10 @@ changes beyond the preview. Only a verified receipt can be replayed.
 The supervisor launches the same binary under bubblewrap for every attempt
 and independent check. The launcher expects a merged `/usr` layout and
 bubblewrap with descriptor-based bind mounts and `--disable-userns`
-(tested with 0.11.1). The worker checks its privileges, network namespace,
-descriptors and mount permissions before starting work. A failed isolation
-check stops the run. There is no unsandboxed fallback.
+(tested with 0.11.1). The kernel must support network namespace cookies, seccomp and
+`close_range` with `CLOSE_RANGE_CLOEXEC` for triage. The worker checks
+its privileges, network namespace, descriptors and mount permissions
+before starting work. A failed isolation check stops the run. There is no unsandboxed fallback.
 
 Each worker gets a private home, temporary directories and loopback network.
 Only model sessions receive a relay socket. The default route forwards
@@ -198,7 +392,20 @@ server names, redirects and removal of worker-supplied headers. Separate pipes c
 the task and bounded worker results. The supervisor owns the acceptance
 decision. A worker cannot mark an item complete.
 
-Project mode never mounts the project root. The validation worker sees
+Project mode never mounts the project root. Each blind triage command
+gets a fresh offline worker without procfs or a model relay. A seccomp filter
+blocks mount enumeration that could reveal original paths. The image,
+committed exports and saved review files are read-only. The worker mounts
+`.khadga/work/` at `/work` for read and write access across calls,
+sessions and reboots. Protect these files as sensitive and untrusted.
+Trace observations to the original records. Never execute recovered code.
+
+Each command gets fresh `/tmp` and home directories under a
+private directory (mode `0700`) in host `/var/tmp`. The supervisor removes
+it on normal exit. An abrupt shutdown can leave sensitive temporary
+files behind. There are no CPU, memory or disk quotas.
+
+For generated image and text projects the validation worker sees
 only read-only `evidence/`. The analysis worker also gets a writable
 `case/findings.md`. The reviewer gets only `case/review.md`, with the
 cited records in its prompt. The supervisor reads guidance, locks the
@@ -237,12 +444,12 @@ arguments, reasoning replay, duplicate IDs and a disconnect after an accepted
 call. The supervisor checks each result and journals the full exchange before
 the next request. Restart rebuilds the same history without repeating calls.
 
-The full suite uses
-temporary projects, local sockets and fixed Bash commands to check both
-file tools and shell writes. It also tests forged events, manifest protection, symlink swaps,
-network isolation, cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
-the namespace and socket tests are skipped. General shell access, live
-cases and live report release remain outside the scope of this build.
+The full suite uses temporary projects and local sockets to check
+file tools, Python scripts and Bash pipelines. It also tests forged
+events, manifest protection, symlink swaps, network isolation,
+cancellation and cleanup. Without `KHADGA_SANDBOX_TEST=1`,
+the namespace and socket tests are skipped. Only blind triage offers
+general shell access. The generated guest retry still permits one fixed command.
 
 ## Generated image tests
 
@@ -272,7 +479,7 @@ survive and reject changes to the checklist, exports, evidence and progress.
 
 The tests build a five-file report with one question, one finding and one
 cited export from `S.1`. The normal `synthetic` command runs the item alone.
-The separate `assess` command uses a shorter report for calibration.
+The separate `assess -guest` command uses a shorter report for calibration.
 
 | Outcome | Required checks | `case/REPORT_DONE` |
 |---|---|---|
@@ -305,3 +512,32 @@ and finalization workers. Run just that test with
 ```sh
 KHADGA_SANDBOX_TEST=1 go test -count=1 -run '^TestSandboxRelease$' ./internal/synthetic
 ```
+
+### Full examination report
+
+The [generated report exercise](go-assessment.md#full-report-exercise)
+runs the embedded Markdown skill and template in the Go supervisor.
+A model session returns text and has no tools or access to the project.
+The supervisor saves the bytes before publishing each version. The
+request includes the fixed brief, verified observations and trusted
+scope. Model settings and the embedded instructions are bound to the
+private record. Each version has its own draft, review and SHA-256
+manifest. A correction starts from the first report and specific
+feedback. The next reviewer sees both reports as amendment history
+and judges the revised one against the original evidence.
+
+Go checks the template structure, question rows, finding IDs, six
+verbatim source bullets and gap references. The reviewer judges
+what those observations establish. After a pass, a separate read-only
+Linux worker reopens the manifest and cited files with no model relay.
+A release decision precedes the exercise marker. Only the examiner
+can authorize a report.
+
+```sh
+go test ./internal/assessment -run 'Test(Report|FullReport)'
+KHADGA_SANDBOX_TEST=1 go test ./cmd/khadga ./internal/assessment -run 'TestSandbox(Full)?Report'
+```
+
+The tests cover all three release outcomes, including a narrower
+scope with no blocked work. They use generated data, a scripted
+writer or a loopback server and require no private model settings.

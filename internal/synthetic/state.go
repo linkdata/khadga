@@ -64,14 +64,7 @@ type record struct {
 }
 
 func (cfg runConfig) revision(omit, heavy bool) string {
-	input := fmt.Sprintf("%s\x00%s\x00%s\x00%t", prompt, outputPath, expected, omit)
-	if heavy {
-		input += "\x00heavy"
-	}
-	// Preserve existing revisions for the original synthetic defaults.
-	if cfg != (Options{}).config() {
-		input += fmt.Sprintf("\x00%s\x00%d\x00%d\x00%d\x00%d", cfg.model.ID, cfg.model.InnerPort, cfg.model.FirstOutputNS, cfg.model.Turns, cfg.item)
-	}
+	input := fmt.Sprintf("%q%q%q%t%t%#v", prompt, outputPath, expected, omit, heavy, cfg)
 	return digest([]byte(input))
 }
 

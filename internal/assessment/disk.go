@@ -17,7 +17,8 @@ const (
 	rootOffset  = 3 * sectorBytes
 	dataOffset  = 7 * sectorBytes
 	guestBoot   = "guest: web service started on TCP port 8080\n"
-	guestAudit  = "guest: opened /tmp/isftest-open.txt\nguest: client session established on TCP port 4444\n"
+	guestPath   = "/tmp/isftest-open.txt"
+	guestAudit  = "guest: opened " + guestPath + "\nguest: client session established on TCP port 4444\n"
 )
 
 type fixtureFiles struct {

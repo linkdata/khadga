@@ -147,7 +147,7 @@ func relayTo(target http.RoundTripper, origin, path, token string) http.HandlerF
 			w.WriteHeader(http.StatusForbidden)
 			return
 		}
-		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limits.RequestBytes))
 		if err != nil {
 			w.WriteHeader(http.StatusRequestEntityTooLarge)
 			return
