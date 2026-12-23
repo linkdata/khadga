@@ -41,9 +41,38 @@ func (inv Inventory) inventoryJSON() ([]byte, error) {
 	return append(data, '\n'), nil
 }
 
+// The worker reports counts on the same pipe as the final inventory.
+// Neither evidence names nor contents are needed for live progress.
+type hashProgress struct {
+	File  int   `json:"file"`
+	Done  int64 `json:"done"`
+	Total int64 `json:"total"`
+}
+
+type hashMeter struct {
+	hashProgress
+	out  io.Writer
+	last time.Time
+}
+
+func (m *hashMeter) Write(b []byte) (int, error) {
+	m.Done += int64(len(b))
+	if m.Done < m.Total && time.Since(m.last) >= 5*time.Second {
+		if err := send(m.out, result{Hashing: &m.hashProgress}); err != nil {
+			return 0, err
+		}
+		m.last = time.Now()
+	}
+	return len(b), nil
+}
+
+func inspectProject(project string) (Inventory, error) {
+	return projectInventory(project, nil)
+}
+
 // Walk only the pinned read-only evidence tree. Larger files are hashed
 // as streams. Never present a partial text selection as full coverage.
-func inspectProject(project string) (Inventory, error) {
+func projectInventory(project string, progress io.Writer) (Inventory, error) {
 	root := filepath.Join(project, "evidence")
 	var inv Inventory
 	remaining := int64(maxExportBytes)
@@ -113,7 +142,12 @@ func inspectProject(project string) (Inventory, error) {
 			}
 			remaining = -1
 			dig := sha256.New()
-			n, err := io.Copy(dig, f)
+			var dst io.Writer = dig
+			if progress != nil {
+				meter := &hashMeter{hashProgress: hashProgress{File: i + 1, Total: entry.Bytes}, out: progress, last: time.Now()}
+				dst = io.MultiWriter(dig, meter)
+			}
+			n, err := io.Copy(dst, f)
 			if err != nil || n != entry.Bytes {
 				return errors.Join(err, errors.New("evidence changed during inventory"))
 			}
@@ -171,7 +205,7 @@ func RunProject(ctx context.Context, project string, cfg settings.Settings, opt 
 }
 
 func runProject(ctx context.Context, project string, cfg settings.Settings, opt Options, ops triageOps) (Metrics, error) {
-	var s run
+	s := run{monitor: opt.Monitor}
 	s.Outcome = "INCOMPLETE"
 	if opt.Resume || len(opt.Exports) != 0 || opt.FullReport || opt.Brief != "" && !opt.Triage {
 		return s.Metrics, errors.New("invalid project options")

@@ -13,6 +13,7 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -106,7 +107,7 @@ type triageRun struct {
 
 func (s *run) triage(ctx context.Context, cfg settings.Settings, opt Options, ops triageOps) (Metrics, error) {
 	if !opt.Gateway || !opt.Chat {
-		return s.Metrics, errors.New("triage requires -gateway -chat")
+		return s.Metrics, errors.New("investigation requires a Chat Completions gateway")
 	}
 	var err error
 	s.binary, err = os.Executable()
@@ -135,6 +136,15 @@ func (s *run) triage(ctx context.Context, cfg settings.Settings, opt Options, op
 	return r.Metrics, err
 }
 
+// Startup messages belong to the live monitor, outside the saved conversation.
+func (r *triageRun) status(format string, args ...any) error {
+	if r.monitor == nil {
+		return nil
+	}
+	_, err := fmt.Fprintf(r.monitor, format+"\n", args...)
+	return err
+}
+
 func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Settings, opt Options) error {
 	if err := r.prepareChecklist(); err != nil {
 		return err
@@ -151,6 +161,9 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	}
 	r.Started = r.now().UTC()
 	if opt.Resume {
+		if err := r.status("Loading the saved investigation from .khadga/run.json..."); err != nil {
+			return err
+		}
 		root, err := localfile.OpenAt(project, ".khadga", syscall.O_DIRECTORY)
 		if err != nil {
 			return err
@@ -163,6 +176,8 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		if err := r.load(); err != nil {
 			return err
 		}
+	} else if err := r.status("Starting a new investigation."); err != nil {
+		return err
 	}
 	inventory, err := r.inputs(ctx, opt.Resume)
 	if err != nil {
@@ -241,6 +256,9 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		if hash(identity) != r.Identity {
 			return errors.New("triage project, settings, examiner brief or investigation skill changed")
 		}
+		if err := r.status("Verifying the saved inventory, exports and chat..."); err != nil {
+			return err
+		}
 		if err := r.verify(ctx, project, inventory); err != nil {
 			return err
 		}
@@ -260,7 +278,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 			if r.Stopped {
 				return errors.New(r.Triage.Reason)
 			}
-			return nil
+			return r.status("Verified the completed investigation. The draft is in case/triage.md.")
 		}
 		if r.Draft != "" {
 			return r.publishDraft(ctx)
@@ -293,6 +311,9 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	if err := r.collect(ctx, cfg, opt); err != nil {
 		return err
 	}
+	if err := r.status("Rechecking evidence and tools before saving the draft."); err != nil {
+		return err
+	}
 	inventory, err = r.inputs(ctx, true)
 	if err != nil {
 		return err
@@ -304,6 +325,9 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 }
 
 func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
+	if err := r.status("Hashing evidence/ with SHA-256 in the read-only sandbox..."); err != nil {
+		return nil, err
+	}
 	inv, err := r.inspect(ctx)
 	if err != nil {
 		return nil, err
@@ -313,6 +337,9 @@ func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
 	}
 	r.worker.Image = inv.Files[0].Name
 	r.DiskBytes = int(inv.Files[0].Bytes)
+	if err := r.status("Hashed %d bytes. Checking forensic tools in the sandbox...", r.DiskBytes); err != nil {
+		return nil, err
+	}
 	d, err := availableTools(ctx, r.worker, r.execute)
 	if err != nil {
 		return nil, err
@@ -322,16 +349,23 @@ func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
 		return nil, errors.New("triage tool selection or identity changed")
 	}
 	r.ToolSHA256, r.tools = id, d.Programs
+	if err := r.status("Found %d available tools.", len(r.tools)); err != nil {
+		return nil, err
+	}
 	return inv.inventoryJSON()
 }
 
 func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Options) error {
 	if opt.Monitor != nil {
 		fmt.Fprintf(opt.Monitor, "To request an interim report from the project directory, run touch .khadga/%s\n", reportMarker)
+		var unavailable []string
 		for _, name := range triagePrograms {
 			if !slices.Contains(r.tools, name) {
-				fmt.Fprintf(opt.Monitor, "Unavailable in the sandbox: %s\n", name)
+				unavailable = append(unavailable, name)
 			}
+		}
+		if len(unavailable) > 0 {
+			fmt.Fprintf(opt.Monitor, "Unavailable in the sandbox: %s\n", strings.Join(unavailable, ", "))
 		}
 	}
 	names, _ := json.Marshal(r.tools)
@@ -346,6 +380,9 @@ func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Opti
 		if err := r.save(entry{Turn: r.Turn, Role: "interruption", Content: "Request interrupted. The reserved turn is spent."}); err != nil {
 			return err
 		}
+	}
+	if err := r.status("Preparing the model connection for session %d...", r.Triage.Session); err != nil {
+		return err
 	}
 	relay, err := sandbox.StartGateway(ctx, cfg.Model, opt.Token, true)
 	if err != nil {

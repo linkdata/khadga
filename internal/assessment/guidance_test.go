@@ -32,7 +32,7 @@ func TestExaminerGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{".hidden.txt", "local.json"} {
+	for _, name := range []string{".hidden.txt", "khadga.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("ignored"), 0600); err != nil {
 			t.Fatal(err)
 		}

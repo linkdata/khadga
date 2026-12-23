@@ -60,7 +60,8 @@ and generated data. It needs no settings, credentials or evidence. If
 bubblewrap reports a permission error, check the host's user namespace,
 AppArmor and container policies with the administrator. Preserve isolation.
 
-**For offline practice, stop here** and follow the [examiner’s guide](../README.md).
+For [offline practice](go-assessment.md#offline-practice), stop here and
+run `khadga practice` in a separate project with generated records.
 
 ## 3. Add forensic tools for triage
 
@@ -198,14 +199,14 @@ to avoid adding Python cache files.
 
 ## 5. Configure the model for blind triage
 
-Use [private settings](settings.md) in `~/.config/khadga/local.json`.
+Use [private settings](settings.md) in `~/.config/khadga/khadga.json`.
 Choose a gateway and models authorized to receive any data from the
-image. Run `khadga check-settings` to validate the file locally. It does
-not test connectivity. For bearer authentication, supply the token on
-standard input at run time. Keyless connections need no token.
+image. Store a bearer credential in `model.token`, or set `model.auth` to
+`none` for a keyless server. Protect the file with mode `0600`. Run
+`khadga check-settings` to validate it locally without contacting the server.
 
 Follow [blind triage](go-assessment.md#blind-disk-and-memory-triage) to
 prepare a private project with one verified raw working copy. From that
-project run `khadga -triage -gateway -chat -kit "$kit"`. Omit `-kit "$kit"`
-when using system tools alone. Protect the project, chat and exports as
-case material.
+project run `khadga` to use system tools or `khadga -kit "$kit"` to include
+the dedicated tool kit. Repeat the same command to resume. Protect the
+project, chat and exports as case material.

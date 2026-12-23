@@ -1,12 +1,24 @@
 # Local settings
 
-Offline projects and scratch exercises need no settings file. For a private gateway,
-see [model access](go-assessment.md#use-a-private-model).
+Running `khadga` starts or resumes an investigation using the configured
+Chat Completions model. Choose a server and any reviewer authorized to
+receive case data. [Offline practice](go-assessment.md#offline-practice)
+and `khadga synthetic` need no configuration.
 
-Use `khadga check-settings` to validate `~/.config/khadga/local.json` without
-starting a worker or contacting a model. Keep the file outside the checkout.
-This example uses a fictitious host and shows the optional settings
-with their defaults.
+Create `~/.config/khadga/khadga.json` outside the checkout and all projects.
+Use a private editor and restrict access **before** entering a real token.
+
+```sh
+umask 077
+mkdir -p ~/.config/khadga
+touch ~/.config/khadga/khadga.json
+chmod 600 ~/.config/khadga/khadga.json
+```
+
+Use the following example with your own host, port, model ID and token.
+The token is stored in plaintext. Keep the file and any backups private.
+Run `khadga check-settings` to validate it locally without contacting the
+model. For a keyless server, see [connection and authentication](#connection-and-authentication).
 
 ```json
 {
@@ -15,6 +27,7 @@ with their defaults.
     "host": "stub.invalid",
     "port": 8080,
     "auth": "bearer",
+    "token": "replace-with-your-token",
     "id": "synthetic",
     "context_tokens": 65536,
     "inner_port": 11434
@@ -31,7 +44,8 @@ with their defaults.
 }
 ```
 
-Only `model.host`, `model.port` and `model.id` are required. Use a hostname or
+Set `model.host`, `model.port` and `model.id`. Bearer authentication also
+requires `model.token`. Use a hostname or
 IP address without a URL scheme, a port from 1 to 65535 and a nonblank model
 ID of at most 512 bytes. The relay port uses the same range. Time limits
 take positive Go durations such as `250ms` or `1h15m`. Mount entries must
@@ -120,7 +134,13 @@ to Responses and Chat Completions.
 | Setting | Default | Other choice |
 |---|---|---|
 | `model.scheme` | `https` verifies the server certificate | `http` sends traffic in cleartext |
-| `model.auth` | `bearer` reads a token from stdin | `none` leaves stdin untouched and omits the authorization header |
+| `model.auth` | `bearer` reads `model.token` | `none` omits the authorization header and requires no token |
+
+Set `model.token` to the token alone, without a `Bearer ` prefix. Use 1–8192
+printable ASCII characters without spaces. For `"auth": "none"`, omit
+`token`. Khadga never prompts for a token or reads one from stdin.
+Only the supervisor uses the token, on the connection to the configured
+server. You can rotate it between runs without invalidating the checkpoint.
 
 For a keyless HTTP test server, a minimal file looks like this.
 
@@ -138,13 +158,15 @@ For a keyless HTTP test server, a minimal file looks like this.
 
 Replace the host, port and model ID with the server's values. Keep `/v1`
 out of the host field. Run `khadga check-settings`, then use
-`khadga -gateway -chat` in the project for Chat Completions.
+`khadga` in the project folder.
 **HTTP exposes all prompts, evidence records, replies and any bearer token
 to anyone who can read traffic along the route.** Use HTTPS for sensitive data.
 
-With `-gateway` the supervisor reads the file once before starting work. It accepts a
+The supervisor reads the file once at startup for investigations and
+exercises using `-gateway`. Use a regular file owned by the account running
+Khadga, with one link and no group or other permissions. It accepts a
 single JSON object up to 1 MiB and rejects duplicate or unknown fields,
-`null` and trailing data. The path from the home directory to `local.json`
+`null` and trailing data. The path from the home directory to `khadga.json`
 must contain no symlinks. Field names are case-sensitive. Values stay
 literal. Project settings, `local.conf` and shell expansion are ignored.
 

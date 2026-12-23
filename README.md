@@ -1,63 +1,51 @@
 # Khadga
 
-Khadga inventories evidence in place and checks cited observations from
-small text exports. It runs on Linux. The default model is an offline stub.
+Khadga investigates one raw disk or memory image on Linux. It runs forensic
+tools in a sandbox and writes a draft for an examiner to verify.
 
-## Install
+## Set up once
 
-[Prepare a Linux host](docs/host-setup.md) on amd64 or arm64. The guide
-covers installation, optional disk and memory tools, and offline checks.
-Run `khadga synthetic` to verify the sandbox before opening a case.
+[Prepare the host](docs/host-setup.md) and run `khadga synthetic` to test
+the sandbox offline. Configure a [Chat Completions model](docs/settings.md)
+in `~/.config/khadga/khadga.json`, including `model.token` for bearer
+authentication. Run `khadga check-settings` to validate the private file.
 
-## Start or resume a project
+**Starting an investigation allows the configured model and reviewer to
+receive data from anywhere in the image.** Use only approved servers.
 
-Use one private directory per investigation, outside the checkout.
-Put originals in `evidence/`. For the default workflow, optional `.md` and
-`.txt` files in the project root give the model instructions and context.
+## Start or resume
 
-Try this offline example with generated records.
+Create a private folder outside the checkout. Put one verified working
+copy in `evidence/` and start Khadga from its parent.
 
 ```sh
-practice=$(mktemp -d) && cd "$practice" || exit 1
-mkdir evidence
-printf 'time=09:00 port=3051\ntime=09:05 port=3051\n' > evidence/service.txt
-printf 'Check for repeated ports.\n' > brief.md
+umask 077
+mkdir -p foobar/evidence
+# Place the image in foobar/evidence/ before continuing.
+cd foobar
 khadga
 ```
 
-Repeat the same command in the project directory to resume. Keep the
-evidence, brief and generated files unchanged. Run `khadga -h` for options.
+Repeat the same command in the same folder after an interruption. Keep
+the image, settings, tools and project files intact. For a directed
+investigation, put questions in `questions.md` alongside `evidence/` and
+start with `khadga -brief questions.md`. Otherwise the investigation starts
+blind. Use `khadga -h` for options, including the optional tool kit.
 
-Project runs print the live chat and final outcome to stdout. **Keep this
-output private.** Read the chat later in `.khadga/chat.jsonl` and use
-`.khadga/metrics.json` for machine-readable results.
+## Follow and verify
 
-- **INVENTORIED** means Khadga recorded file sizes and SHA-256 digests in
-  `case/inventory.json`. Content analysis is pending.
-- **PROBE_PASSED** means each source has a verified literal observation.
-  Compare `case/findings.md` and `case/review.md` with the original lines.
-  The stub scripts a passing review. No final report is issued.
-- **RUNBOOK_PASSED** and **RUNBOOK_WITH_GAPS** apply only to
-  [generated practice images](docs/go-assessment.md#generated-image-runbook).
-  Check `case/progress.md` for results by image.
-- **INCOMPLETE** means a check failed or work was interrupted. Read the
-  diagnostic before restarting.
+- At startup Khadga hashes the image and checks the sandbox tools. Long
+  reads show bytes processed and a percentage. On resume Khadga also
+  verifies the saved work before it continues.
+- Watch the live chat on stdout or read `.khadga/chat.jsonl` later.
+  Keep both private. JSON metrics are in `.khadga/metrics.json`.
+- Follow `case/progress.md`. To request an interim report, run
+  `touch .khadga/report-now` from another terminal in the project folder.
+- At `TRIAGE_DRAFT`, check `case/triage.md` against the evidence and read
+  any critiques in `case/reviews/`. Only the examiner can authorize release.
 
-[Text coverage](docs/go-assessment.md#project-folders) currently accepts
-up to eight small files totalling 8 KiB. Ordinary disk images receive an
-inventory by default.
+For offline text checks and generated images, use
+[`khadga practice`](docs/go-assessment.md#offline-practice).
 
-For [blind triage](docs/go-assessment.md#blind-disk-and-memory-triage) of
-one raw disk or memory image, configure a [private model](docs/settings.md)
-authorized to receive any data from the image. Run `khadga -triage -gateway -chat`.
-For a blind run, a short survey hands off to the investigator. To start
-directly with examiner questions, add `-brief questions.md` and place
-that file in the project root. Other project notes stay out of triage.
-Follow `case/progress.md`. To request an interim report, run
-`touch .khadga/report-now` in the same project from another terminal.
-At **TRIAGE_DRAFT**, check `case/triage.md` against
-the evidence and inspect any critiques in `case/reviews/`. Only the examiner
-can authorize release.
-
-[Assessment guide](docs/go-assessment.md) · [Settings](docs/settings.md) ·
+[Investigation and assessment guide](docs/go-assessment.md) ·
 [Development and tests](docs/development.md) · [Software inventory](docs/go-sbom.md)

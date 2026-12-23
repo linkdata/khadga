@@ -1,7 +1,7 @@
 # Development and tests
 
 See [host setup](host-setup.md) for packages and installation,
-the [examiner’s guide](../README.md) for text exports and the
+the [examiner’s guide](../README.md) for image investigations and the
 [practice assessment](go-assessment.md#run-a-practice-assessment) for the six-session exercise.
 Use the [settings reference](settings.md) to test custom limits.
 
@@ -383,9 +383,11 @@ its privileges, network namespace, descriptors and mount permissions
 before starting work. A failed isolation check stops the run. There is no unsandboxed fallback.
 
 Each worker gets a private home, temporary directories and loopback network.
-Only model sessions receive a relay socket. The default route forwards
-`POST /v1/responses` to a loopback stub. Only an explicit `-gateway` can select
-an upstream server. Each relay permits one fixed path. The
+Only model sessions receive a relay socket. Running `khadga` selects the
+configured Chat Completions server. `khadga practice` and `khadga assess`
+use a loopback stub unless given `-gateway`. The loader separates
+`model.token` from the settings used for worker tasks and checkpoint
+identity. Each relay permits one fixed path. The
 [gateway tests](../internal/sandbox/gateway_test.go) exercise both paths
 over HTTP and HTTPS with and without bearer authentication. They check
 server names, redirects and removal of worker-supplied headers. Separate pipes carry

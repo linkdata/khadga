@@ -92,10 +92,27 @@ func (s *run) exchange(ctx context.Context, t task, in *bufio.Reader, control io
 	// A reservation belongs to this worker. A lost slot from an earlier
 	// launch cannot authorize a fresh response after restart.
 	reserved := false
+	var last hashProgress
 	for {
 		var r result
 		if err := receive(in, &r); err != nil {
 			return result{}, err
+		}
+		if p := r.Hashing; p != nil {
+			if !t.ProjectMode || t.Model != nil || (t.Activity != sandbox.Validate && t.Activity != sandbox.Finalize) ||
+				r.Request || r.Inventory != nil || r.ID != "" || r.Data != "" || r.Tool != nil || r.Output != nil || r.Stats != nil || r.Failure != "" ||
+				p.File < 1 || p.File < last.File || p.Done <= 0 || p.Done >= p.Total ||
+				p.File == last.File && (p.Total != last.Total || p.Done <= last.Done) {
+				return result{}, errors.New("invalid evidence hash progress")
+			}
+			last = *p
+			if s.monitor != nil {
+				if _, err := fmt.Fprintf(s.monitor, "  Hashing file %d  %.1f / %.1f MiB (%.1f%%)\n",
+					p.File, float64(p.Done)/(1<<20), float64(p.Total)/(1<<20), 100*float64(p.Done)/float64(p.Total)); err != nil {
+					return result{}, err
+				}
+			}
+			continue
 		}
 		if (r.Inventory == nil) != (t.Model != nil) {
 			return result{}, errors.New("invalid assessment result")

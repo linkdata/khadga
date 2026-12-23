@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	localFile            = ".config/khadga/local.json"
+	localFile            = ".config/khadga/khadga.json"
 	maxSize              = 1 << 20
 	MaxTokenBytes        = 8192
 	defaultContextTokens = 65_536
@@ -75,24 +75,35 @@ func Defaults() Settings {
 	return s
 }
 
-// Load reads one snapshot from a fixed location. A relative HOME must
-// never turn this into a search in the current project.
-func Load() (Settings, error) {
+// Load returns the bearer token separately so it never enters a worker task
+// or the settings fingerprint used to resume a project.
+func Load() (Settings, string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil || !filepath.IsAbs(home) {
-		return Settings{}, errors.New("settings require an absolute HOME")
+		return Settings{}, "", errors.New("settings require an absolute HOME")
 	}
 	data, err := readLocal(home)
+	if errors.Is(err, os.ErrNotExist) {
+		return Settings{}, "", fmt.Errorf("%w\nCreate ~/.config/khadga/khadga.json with model.host, model.port, model.id and model.token (or model.auth set to none). Run 'khadga check-settings' to verify it.", err)
+	}
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, "", err
 	}
 	if len(data) > maxSize {
-		return Settings{}, errors.New("local.json exceeds 1 MiB")
+		return Settings{}, "", errors.New("khadga.json exceeds 1 MiB")
 	}
 	if err := checkObject(data); err != nil {
-		return Settings{}, err
+		return Settings{}, "", err
 	}
 	s := Defaults()
+	var file struct {
+		*Settings
+		Model struct {
+			*Model
+			Token string `json:"token"`
+		} `json:"model"`
+	}
+	file.Settings, file.Model.Model = &s, &s.Model
 	duration := json.UnmarshalFunc(func(raw []byte, out *time.Duration) error {
 		var text string
 		if err := json.Unmarshal(raw, &text); err != nil {
@@ -102,24 +113,30 @@ func Load() (Settings, error) {
 		*out = d
 		return err
 	})
-	if err := json.Unmarshal(data, &s, json.RejectUnknownMembers(true), json.WithUnmarshalers(duration)); err != nil {
+	if err := json.Unmarshal(data, &file, json.RejectUnknownMembers(true), json.WithUnmarshalers(duration)); err != nil {
 		// Avoid printing the offending value in a diagnostic.
 		if e, ok := errors.AsType[*json.SemanticError](err); ok {
 			switch {
 			case errors.Is(err, json.ErrUnknownName):
-				return Settings{}, fmt.Errorf("unknown settings field %q", field(e.JSONPointer))
+				return Settings{}, "", fmt.Errorf("unknown settings field %q", field(e.JSONPointer))
 			case e.JSONPointer == "/limits/first_output" || e.JSONPointer == "/limits/item":
-				return Settings{}, fmt.Errorf("%s: expected a Go duration string such as 30s", field(e.JSONPointer))
+				return Settings{}, "", fmt.Errorf("%s: expected a Go duration string such as 30s", field(e.JSONPointer))
 			default:
-				return Settings{}, fmt.Errorf("%q: wrong type or value out of range", field(e.JSONPointer))
+				return Settings{}, "", fmt.Errorf("%q: wrong type or value out of range", field(e.JSONPointer))
 			}
 		}
-		return Settings{}, errors.New("invalid local.json")
+		return Settings{}, "", errors.New("invalid khadga.json")
 	}
 	if err := s.validate(filepath.Join(home, localFile)); err != nil {
-		return Settings{}, err
+		return Settings{}, "", err
 	}
-	return s, nil
+	if err := s.Model.CheckGateway(file.Model.Token); err != nil {
+		if s.Model.Auth == "none" {
+			return Settings{}, "", errors.New("omit model.token when model.auth is none")
+		}
+		return Settings{}, "", fmt.Errorf("model.token requires 1 to %d printable ASCII characters without spaces", MaxTokenBytes)
+	}
+	return s, file.Model.Token, nil
 }
 
 // Do not follow a link from the settings directory into a project.
@@ -130,7 +147,7 @@ func readLocal(home string) ([]byte, error) {
 	}
 	for part := range strings.SplitSeq(localFile, "/") {
 		flags := syscall.O_NOFOLLOW | syscall.O_CLOEXEC | syscall.O_NONBLOCK
-		if part != "local.json" {
+		if part != "khadga.json" {
 			flags |= syscall.O_DIRECTORY
 		}
 		fd, err := syscall.Openat(int(f.Fd()), part, flags, 0)
@@ -145,8 +162,9 @@ func readLocal(home string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("local.json must be a regular file")
+	stat := info.Sys().(*syscall.Stat_t)
+	if !info.Mode().IsRegular() || stat.Nlink != 1 || stat.Uid != uint32(os.Geteuid()) || info.Mode().Perm()&0077 != 0 {
+		return nil, errors.New("~/.config/khadga/khadga.json must be a private regular file owned by you with one link (chmod 600)")
 	}
 	return io.ReadAll(io.LimitReader(f, maxSize+1))
 }
@@ -161,7 +179,7 @@ func field(ptr jsontext.Pointer) string {
 func checkObject(data []byte) error {
 	d := jsontext.NewDecoder(bytes.NewReader(data))
 	if d.PeekKind() != '{' {
-		return errors.New("local.json must contain one JSON object")
+		return errors.New("khadga.json must contain one JSON object")
 	}
 	for {
 		token, err := d.ReadToken()
@@ -172,7 +190,7 @@ func checkObject(data []byte) error {
 				}
 				return fmt.Errorf("invalid JSON at %q near byte %d", field(e.JSONPointer), e.ByteOffset)
 			}
-			return errors.New("invalid local.json")
+			return errors.New("invalid khadga.json")
 		}
 		if token.Kind() == 'n' {
 			return fmt.Errorf("%q: null is not permitted", field(d.StackPointer()))
@@ -256,7 +274,7 @@ func (s Settings) validate(path string) error {
 			return fmt.Errorf("sandbox.read_only_mounts[%d]: expected a clean absolute path", i)
 		}
 		if mount == "/" || path == mount || strings.HasPrefix(path, mount+"/") {
-			return fmt.Errorf("sandbox.read_only_mounts[%d]: would expose local.json", i)
+			return fmt.Errorf("sandbox.read_only_mounts[%d]: would expose khadga.json", i)
 		}
 	}
 	return nil

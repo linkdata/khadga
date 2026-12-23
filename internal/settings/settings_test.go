@@ -15,7 +15,7 @@ func writeSettings(t *testing.T, data string) string {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".config/khadga/local.json")
+	path := filepath.Join(home, ".config/khadga/khadga.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -26,9 +26,9 @@ func writeSettings(t *testing.T, data string) string {
 }
 
 func TestDefaultsAndOverrides(t *testing.T) {
-	const minimal = `{"model":{"host":"stub.invalid","port":1,"id":"synthetic"}}`
+	const minimal = `{"model":{"host":"stub.invalid","port":1,"id":"synthetic","token":"fixture"}}`
 	writeSettings(t, minimal)
-	cfg, err := Load()
+	cfg, _, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestDefaultsAndOverrides(t *testing.T) {
 			"limits": {"first_output":"250ms", "item":"1h15m", "turns":45, "handoff_percent":99},
 			"sandbox": {"read_only_mounts":["/srv/reference", "/srv/read only"]}
 		}`)
-		got, err := Load()
+		got, _, err := Load()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,15 +60,15 @@ func TestDefaultsAndOverrides(t *testing.T) {
 		}
 	})
 	t.Run("independent reviewer window", func(t *testing.T) {
-		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","context_tokens":8192,"reviewer_id":"review"},"limits":{"handoff_percent":1}}`)
-		got, err := Load()
+		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","auth":"none","context_tokens":8192,"reviewer_id":"review"},"limits":{"handoff_percent":1}}`)
+		got, _, err := Load()
 		if err != nil || got.Model.ContextTokens != 8192 || got.Model.Reviewer().ContextTokens != 65_536 || got.Limits.HandoffPercent != 1 {
 			t.Fatalf("unexpected context windows: %+v, %v", got, err)
 		}
 	})
 	t.Run("partial", func(t *testing.T) {
-		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","inner_port":65535,"context_tokens":8192},"limits":{"turns":1}}`)
-		got, err := Load()
+		writeSettings(t, `{"model":{"host":"localhost","port":80,"id":"test","auth":"none","inner_port":65535,"context_tokens":8192},"limits":{"turns":1}}`)
+		got, _, err := Load()
 		want := cfg.Limits
 		want.Turns = 1
 		if err != nil || got.Model.InnerPort != 65535 || got.Model.Reviewer().ContextTokens != 8192 || got.Limits != want {
@@ -77,19 +77,51 @@ func TestDefaultsAndOverrides(t *testing.T) {
 	})
 }
 
+func TestPrivateCredential(t *testing.T) {
+	const config = `{"model":{"host":"stub.invalid","port":443,"id":"fixture","token":%q}}`
+	for _, token := range []string{"", "bad token", "two\nlines", "bad\r", strings.Repeat("x", MaxTokenBytes+1)} {
+		writeSettings(t, fmt.Sprintf(config, token))
+		_, got, err := Load()
+		if err == nil || got != "" || !strings.Contains(err.Error(), "model.token") || token != "" && strings.Contains(err.Error(), token) {
+			t.Fatal("invalid credential accepted or disclosed")
+		}
+	}
+	token := strings.Repeat("x", MaxTokenBytes)
+	path := writeSettings(t, fmt.Sprintf(config, token))
+	cfg, got, err := Load()
+	if err != nil || got != token || strings.Contains(fmt.Sprintf("%#v", cfg), token) {
+		t.Fatal("expected the credential separately from checkpoint settings")
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err = Load(); err == nil || got != "" || !strings.Contains(err.Error(), "chmod 600") {
+		t.Fatal("read an exposed configuration")
+	}
+	if err := os.Chmod(path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path, path+".link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, got, err = Load(); err == nil || got != "" {
+		t.Fatal("read a multiply linked configuration")
+	}
+}
+
 func TestOnlyHostJSON(t *testing.T) {
 	project := t.TempDir()
 	t.Chdir(project)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(project, ".config"))
 	t.Setenv("MODEL_NAME", "expanded")
 	const literal = "$(touch executed) `touch executed` ${MODEL_NAME}"
-	path := writeSettings(t, fmt.Sprintf(`{"model":{"host":"stub.invalid","port":1234,"id":%q},
+	path := writeSettings(t, fmt.Sprintf(`{"model":{"host":"stub.invalid","port":1234,"id":%q,"auth":"none"},
 		"sandbox":{"read_only_mounts":[%q]}}`, literal, "/srv/"+literal))
 	// The legacy file would run a command if sourced. Project settings
 	// are valid so a fallback would otherwise appear to work.
 	for _, name := range []string{
-		"local.json", ".config/khadga/local.json", ".khadga/local.json", "local.conf",
-		filepath.Join(filepath.Dir(path), "local.conf"),
+		"khadga.json", ".config/khadga/khadga.json", ".khadga/khadga.json", "local.conf",
+		filepath.Join(filepath.Dir(path), "local.conf"), filepath.Join(filepath.Dir(path), "local.json"),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0700); err != nil {
 			t.Fatal(err)
@@ -102,19 +134,19 @@ func TestOnlyHostJSON(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := Load()
+	got, _, err := Load()
 	if err != nil || got.Model.ID != literal || !slices.Equal(got.Sandbox.ReadOnlyMounts, []string{"/srv/" + literal}) {
 		t.Fatalf("settings were replaced or expanded: %+v, %v", got, err)
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("expected missing local.json without fallback: %v", err)
+	if _, _, err := Load(); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected missing khadga.json without fallback: %v", err)
 	}
 	for _, home := range []string{"", "."} {
 		t.Setenv("HOME", home)
-		if _, err := Load(); err == nil {
+		if _, _, err := Load(); err == nil {
 			t.Fatal("looked up settings in the project")
 		}
 	}
@@ -131,7 +163,7 @@ func TestProtectHostSettings(t *testing.T) {
 		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "read_only_mounts") {
+		if _, _, err := Load(); err == nil || !strings.Contains(err.Error(), "read_only_mounts") {
 			t.Fatalf("unsafe mount accepted: %v", err)
 		}
 	}
@@ -145,7 +177,7 @@ func TestProtectHostSettings(t *testing.T) {
 	if err := os.Symlink(other, path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(); err == nil {
+	if _, _, err := Load(); err == nil {
 		t.Fatal("followed a settings symlink")
 	}
 }
@@ -159,23 +191,23 @@ func TestSettingsDirectoryLink(t *testing.T) {
 	if err := os.Symlink(project, filepath.Join(home, ".config/khadga")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(project, "local.json"), []byte(`{"model":{"host":"stub.invalid","port":8080,"id":"stub"}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(project, "khadga.json"), []byte(`{"model":{"host":"stub.invalid","port":8080,"id":"stub"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(); err == nil {
+	if _, _, err := Load(); err == nil {
 		t.Fatal("loaded settings through a link into a project")
 	}
 }
 
 func TestSettingsSizeAndDiagnostics(t *testing.T) {
 	path := writeSettings(t, strings.Repeat(" ", maxSize+1))
-	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "1 MiB") {
+	if _, _, err := Load(); err == nil || !strings.Contains(err.Error(), "1 MiB") {
 		t.Fatalf("expected size diagnostic, got %v", err)
 	}
 	if err := os.WriteFile(path, []byte(`{"limits":{"item":"private-detail"}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load(); err == nil || strings.Contains(err.Error(), "private-detail") || !strings.Contains(err.Error(), "limits.item") {
+	if _, _, err := Load(); err == nil || strings.Contains(err.Error(), "private-detail") || !strings.Contains(err.Error(), "limits.item") {
 		t.Fatal("invalid duration must identify the field without printing the value")
 	}
 }

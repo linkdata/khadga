@@ -31,7 +31,8 @@ func TestRejectInvalidSettings(t *testing.T) {
 		{"unsupported scheme", strings.Replace(valid, `"host":`, `"scheme":"file","host":`, 1), "model.scheme"},
 		{"empty auth", strings.Replace(valid, `"host":`, `"auth":"","host":`, 1), "model.auth"},
 		{"unsupported auth", strings.Replace(valid, `"host":`, `"auth":"basic","host":`, 1), "model.auth"},
-		{"inline token", strings.Replace(valid, `"host":`, `"token":"fixture","host":`, 1), "model.token"},
+		{"missing token", valid, "model.token"},
+		{"keyless token", strings.Replace(valid, `"host":`, `"auth":"none","token":"fixture","host":`, 1), "model.token"},
 		{"host with scheme", strings.Replace(valid, "stub.invalid", "https://stub.invalid", 1), "model.host"},
 		{"host with port", strings.Replace(valid, "stub.invalid", "stub.invalid:80", 1), "model.host"},
 		{"invalid numeric host", strings.Replace(valid, "stub.invalid", "999.1.1", 1), "model.host"},
@@ -101,7 +102,7 @@ func TestRejectInvalidSettings(t *testing.T) {
 func rejectSettings(t *testing.T, input, field string) {
 	t.Helper()
 	writeSettings(t, input)
-	_, err := Load()
+	_, _, err := Load()
 	if err == nil {
 		t.Fatal("invalid settings accepted")
 	}

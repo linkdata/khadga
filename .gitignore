@@ -41,6 +41,7 @@ go.work.sum
 # Local settings and credentials
 .env.*
 !.env.example
+khadga.json
 local.json
 local.conf
 *.key

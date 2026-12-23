@@ -78,6 +78,7 @@ type Phase struct {
 
 type result struct {
 	Request   bool             `json:"request,omitzero"`
+	Hashing   *hashProgress    `json:"hashing,omitempty"`
 	Inventory *Inventory       `json:"inventory,omitempty"`
 	ID        string           `json:"call_id,omitempty"`
 	Data      string           `json:"data,omitempty"`
@@ -117,7 +118,9 @@ func Worker(ctx context.Context) error {
 	case sandbox.Validate, sandbox.Finalize:
 		inspectInputs := inspect
 		if t.ProjectMode {
-			inspectInputs = inspectProject
+			inspectInputs = func(project string) (Inventory, error) {
+				return projectInventory(project, os.Stdout)
+			}
 		} else if t.Probe {
 			inspectInputs = inspectProbe
 		}

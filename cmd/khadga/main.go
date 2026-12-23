@@ -43,8 +43,8 @@ func run(args []string) int {
 			args = []string{"-help"}
 		}
 	}
-	if len(args) == 0 || args[0] == "assess" || strings.HasPrefix(args[0], "-") {
-		if err := assess(args, os.Stdin); err != nil {
+	if len(args) == 0 || args[0] == "practice" || args[0] == "assess" || strings.HasPrefix(args[0], "-") {
+		if err := assess(args); err != nil {
 			fmt.Fprintln(os.Stderr, "khadga:", err)
 			return 1
 		}
@@ -64,7 +64,9 @@ func run(args []string) int {
 	switch args[0] {
 	case "check-settings":
 		usage = "usage: khadga check-settings"
-		guide = "Validate ~/.config/khadga/local.json without contacting the model."
+		guide = `Validate ~/.config/khadga/khadga.json without contacting the model.
+Set model.host, model.port and model.id. Supply model.token for bearer
+authentication or set model.auth to "none". Keep the file private (chmod 600).`
 	case "synthetic":
 		usage = `usage: khadga synthetic [-settings] [-no-case-deadline] [-omit] [-keep]
        khadga synthetic [-settings] [-no-case-deadline] -resume DIR`
@@ -89,7 +91,7 @@ func run(args []string) int {
 	}
 	check := args[0] == "check-settings"
 	if check || useSettings {
-		cfg, err := settings.Load()
+		cfg, _, err := settings.Load()
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "khadga:", err)
 			return 1

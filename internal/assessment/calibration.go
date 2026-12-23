@@ -6,7 +6,7 @@ import (
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
-// Calibration is a suggested local.json limits object for repeating the
+// Calibration is a suggested khadga.json limits object for repeating the
 // same fixture. A single exercise is no basis for changing global defaults.
 type Calibration struct {
 	FirstOutput string `json:"first_output"`

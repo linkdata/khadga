@@ -15,7 +15,7 @@ import (
 )
 
 func TestHostSettings(t *testing.T) {
-	const local = ".config/khadga/local.json"
+	const local = ".config/khadga/khadga.json"
 	const brief = "synthetic brief"
 	if os.Args[len(os.Args)-1] == "settings-worker" {
 		a := Activity(os.Args[len(os.Args)-2])

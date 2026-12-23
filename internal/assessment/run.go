@@ -43,6 +43,7 @@ type Metrics struct {
 
 type run struct {
 	log             *transcript
+	monitor         io.Writer
 	root            *os.File
 	projectDir      *os.File
 	project, binary string

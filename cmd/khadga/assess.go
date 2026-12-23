@@ -6,32 +6,39 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/linkdata/khadga/internal/assessment"
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const projectUsage = `usage: khadga [-gateway [-chat]]
-       khadga -triage -gateway -chat [-brief FILE] [-kit DIR]`
+const projectUsage = `usage: khadga [-brief FILE] [-kit DIR]`
 
-const projectGuide = `Create a private project folder and put the original files in evidence/.
-Run Khadga from the project folder. Repeat the same command to resume.
+const projectGuide = `Start or resume an investigation using the configured Chat Completions model.
+Put one raw disk or memory image in evidence/ inside a private project folder.
+Run khadga from that folder. Repeat the same command after an interruption.
 
-  khadga                         Inventory files and check small text exports
-  khadga -triage -gateway -chat  Investigate one raw disk or memory image
-  khadga check-settings          Validate ~/.config/khadga/local.json
-  khadga synthetic               Test the sandbox offline
-  khadga assess -h               Show practice and export options
+  khadga                       Survey the image and investigate
+  khadga -brief questions.md   Start with questions from the project folder
+  khadga check-settings        Validate ~/.config/khadga/khadga.json
+  khadga synthetic             Test the sandbox offline
+  khadga practice              Check text exports or generated images offline
+  khadga assess -h             Show separate assessment options
 
-The default model is an offline stub. Live chat goes to stdout. Keep it private.
-Read past turns in .khadga/chat.jsonl and metrics in .khadga/metrics.json.
-During triage, follow case/progress.md and review the draft in case/triage.md.`
+Set model.token for bearer authentication or model.auth to "none" for keyless
+access. Keep khadga.json private (chmod 600).
+Running khadga allows case data to reach the configured models. Keep stdout
+private. Follow case/progress.md and review the draft in case/triage.md.
+Read past turns in .khadga/chat.jsonl and metrics in .khadga/metrics.json.`
+
+const practiceUsage = "usage: khadga practice [-gateway [-chat]]"
+
+const practiceGuide = `Inventory evidence/ and check small text exports or generated practice images.
+This uses an offline stub by default. Top-level .md and .txt files supply
+examiner guidance. Repeat the command in the same project folder to resume.`
 
 const assessUsage = `usage: khadga assess -report [-resume DIR] [-gateway -chat]
        khadga assess -guest DIR [-keep] [-gateway [-chat]]
@@ -42,21 +49,25 @@ const assessGuide = `Run a separate assessment with the offline stub or a config
 The private directory and live chat go to stderr. JSON metrics go to stdout.
 To resume, use the printed directory and repeat the original model flags.`
 
-func assess(args []string, stdin io.Reader) error {
+func assess(args []string) error {
 	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
-	gateway := flags.Bool("gateway", false, "send case data to the configured model (bearer token on stdin if needed)")
-	chat := flags.Bool("chat", false, "use Chat Completions with -gateway (default protocol is Responses)")
 	var guest, resume, kit, brief string
-	var keep, report, triage bool
+	var keep, report, gateway, chat bool
 	var exports []string
-	project := len(args) == 0 || args[0] != "assess"
+	scratch := len(args) > 0 && args[0] == "assess"
+	practice := len(args) > 0 && args[0] == "practice"
 	usage, guide := projectUsage, projectGuide
-	if project {
-		flags.BoolVar(&triage, "triage", false, "examine one image with -gateway -chat (otherwise inventory only)")
-		flags.StringVar(&brief, "brief", "", "focus triage on questions in a project-root .md or .txt `FILE`")
-		flags.StringVar(&kit, "kit", "", "add trusted triage tools from `DIR` (absolute path)")
+	if !scratch && !practice {
+		gateway, chat = true, true
+		flags.StringVar(&brief, "brief", "", "focus on questions in a project-root .md or .txt `FILE`")
+		flags.StringVar(&kit, "kit", "", "add trusted tools from `DIR` (absolute path)")
 	} else {
 		args = args[1:]
+		usage, guide = practiceUsage, practiceGuide
+		flags.BoolVar(&gateway, "gateway", false, "send case data to the configured model")
+		flags.BoolVar(&chat, "chat", false, "use Chat Completions with -gateway (default protocol is Responses)")
+	}
+	if scratch {
 		usage, guide = assessUsage, assessGuide
 		flags.BoolVar(&report, "report", false, "write and review a full report on generated evidence")
 		flags.StringVar(&guest, "guest", "", "read serial.log and mem.raw from synthetic guest capture `DIR`")
@@ -76,41 +87,35 @@ func assess(args []string, stdin io.Reader) error {
 	}
 	// An explicitly empty path must never select a different mode.
 	flags.Visit(func(f *flag.Flag) {
-		if (f.Name == "guest" || f.Name == "resume" || f.Name == "brief") && f.Value.String() == "" {
+		if (f.Name == "guest" || f.Name == "resume" || f.Name == "brief" || f.Name == "kit") && f.Value.String() == "" {
 			err = errors.New("empty assessment path")
 		}
 	})
 	modes := 0
-	for _, selected := range []bool{project || report || resume != "", guest != "", len(exports) > 0} {
+	for _, selected := range []bool{!scratch || report || resume != "", guest != "", len(exports) > 0} {
 		if selected {
 			modes++
 		}
 	}
 	if err != nil || flags.NArg() != 0 || modes != 1 || (guest == "" && keep) ||
-		(*chat && !*gateway) || (report && *gateway && !*chat) || (triage && !*chat) || ((kit != "" || brief != "") && !triage) {
+		(chat && !gateway) || (report && gateway && !chat) {
 		return errors.New(usage)
 	}
 	cfg := settings.Defaults()
 	var token string
-	if *gateway {
-		cfg, err = settings.Load()
+	if gateway {
+		cfg, token, err = settings.Load()
 		if err != nil {
 			return err
 		}
 		if cfg.Model.Scheme == "http" {
 			fmt.Fprintln(os.Stderr, "Warning! HTTP sends model traffic and any bearer token without encryption.")
 		}
-		if cfg.Model.Auth == "bearer" {
-			token, err = readToken(stdin)
-			if err != nil {
-				return err
-			}
-		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opt := assessment.Options{FullReport: report, Exports: exports, Resume: resume != "", Gateway: *gateway, Token: token, Chat: *chat, Monitor: os.Stderr}
-	if project {
+	opt := assessment.Options{FullReport: report, Exports: exports, Resume: resume != "", Gateway: gateway, Token: token, Chat: chat, Monitor: os.Stderr}
+	if !scratch {
 		dir, err := os.Getwd()
 		if err != nil {
 			return err
@@ -119,7 +124,7 @@ func assess(args []string, stdin io.Reader) error {
 			return err
 		}
 		opt.Monitor = os.Stdout
-		opt.Triage, opt.Kit, opt.Brief = triage, kit, brief
+		opt.Triage, opt.Kit, opt.Brief = !practice, kit, brief
 		result, runErr := assessment.RunProject(ctx, dir, cfg, opt)
 		_, err = fmt.Println(result.Outcome)
 		return errors.Join(runErr, err)
@@ -144,27 +149,6 @@ func assess(args []string, stdin io.Reader) error {
 		}
 	}
 	return writeMetrics(result, runErr)
-}
-
-func readToken(stdin io.Reader) (string, error) {
-	if f, ok := stdin.(*os.File); ok {
-		if info, err := f.Stat(); err == nil && info.Mode()&os.ModeCharDevice != 0 {
-			fmt.Fprintln(os.Stderr, "Waiting for a bearer token on stdin until EOF. Pipe it from a credential helper.")
-		}
-	}
-	// Allow one trailing LF or CRLF and keep an extra byte to detect overflow.
-	raw, err := io.ReadAll(io.LimitReader(stdin, settings.MaxTokenBytes+3))
-	if err != nil {
-		return "", errors.New("invalid gateway credential")
-	}
-	token, newline := strings.CutSuffix(string(raw), "\n")
-	if newline {
-		token = strings.TrimSuffix(token, "\r")
-	}
-	if token == "" {
-		return "", errors.New("expected a gateway credential on stdin")
-	}
-	return token, nil
 }
 
 func writeMetrics(result assessment.Metrics, runErr error) error {

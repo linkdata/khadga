@@ -16,19 +16,19 @@ func scratchSettings(t *testing.T) settings.Settings {
 	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	path := filepath.Join(home, ".config/khadga/local.json")
+	path := filepath.Join(home, ".config/khadga/khadga.json")
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
 	const data = `{
-		"model":{"host":"upstream.invalid","port":41678,"id":"fixture/model","reasoning_effort":"max","inner_port":23456},
+		"model":{"host":"upstream.invalid","port":41678,"token":"test-only-credential","id":"fixture/model","reasoning_effort":"max","inner_port":23456},
 		"limits":{"item":"2m0.5s","first_output":"15s","turns":2},
 		"sandbox":{"read_only_mounts":["/srv/host-only"]}
 	}`
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := settings.Load()
+	cfg, _, err := settings.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +50,7 @@ func TestSettingsWorkerTask(t *testing.T) {
 	if err := send(&wire, task{Activity: "synthetic", Prompt: prompt, Model: &run.model}); err != nil {
 		t.Fatal(err)
 	}
-	for _, hostOnly := range []string{"upstream.invalid", "41678", "/srv/host-only", "local.json"} {
+	for _, hostOnly := range []string{"upstream.invalid", "41678", "test-only-credential", "/srv/host-only", "khadga.json"} {
 		if bytes.Contains(wire.Bytes(), []byte(hostOnly)) {
 			t.Fatal("sent host-only settings to the worker")
 		}

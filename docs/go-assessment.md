@@ -1,24 +1,27 @@
 # Projects and assessments
 
-The [examiner’s guide](../README.md) covers installation and an offline
-example. The default model is a local stub. Use a separate private folder
-for each investigation and protect its entire contents as case data.
+The [examiner’s guide](../README.md) covers setup and the first investigation.
+Running `khadga` authorizes the [configured models](settings.md) to receive
+case data. Use a separate private folder for each investigation and protect
+its entire contents as case data. For an offline test, use
+[`khadga practice`](#offline-practice) or `khadga synthetic`.
 
 ## Project folders
 
-Start `khadga` in the parent of `evidence/`. Repeat the same command in
-that directory after an interruption. Only one supervisor can use the
+Put one verified raw disk or memory image in `evidence/`. Run `khadga`
+in its parent folder. Repeat the same command in that directory after
+an interruption. Only one supervisor can use the
 project at a time. No run ID or resume flag is needed.
 
 | Path | Purpose |
 |---|---|
 | `evidence/` | Original files. A read-only worker inventories the tree in filename order, including nested files. |
-| Top-level `*.md` and `*.txt` | Optional examiner instructions, questions and context. |
+| Top-level `*.md` and `*.txt` | Use `-brief FILE` to select one for investigation. Practice reads all eligible files. |
 | `case/inventory.json` | Source IDs, names relative to `evidence/`, byte counts and SHA-256 digests. |
 | `case/progress.md` | Triage commands and links to the checklist and critiques, or per-image checks during practice. |
 | `case/exports/` | Generated image records or captured triage output. |
 | `case/reviews/` | Saved questions, optional file snapshots and replies from triage critics. |
-| `case/findings.md` and `case/review.md` | Findings and fresh review for text coverage. |
+| `case/findings.md` and `case/review.md` | Findings and review for practice text checks. |
 | `case/triage.md` | Automated draft from the submitted file or a direct answer. |
 | `.khadga/` | Private checkpoint, ordered chat and metrics. Keep this directory intact. |
 | `.khadga/work/` | Persistent working directory for blind triage commands, mounted at `/work`. |
@@ -27,15 +30,6 @@ Use regular evidence files with UTF-8 filenames. Links and special files are
 rejected. Files stay in place. The inventory includes at most 10,000 files
 and must fit in 8 MiB of JSON. Preserve evidence provenance separately.
 
-**Text coverage** runs when the entire evidence set fits the
-[export limits](#check-export-coverage). Project mode also accepts a single
-record. The model sees source IDs and all records. Look up an ID in the
-inventory and count lines from one in that file. By default Khadga stops
-after inventory for ordinary disk or memory images, mixed binary and text
-evidence, empty files and oversized inputs. It explains why and makes no
-model requests. Use `-triage` for one raw image or
-[check selected text exports](#check-export-coverage) separately.
-
 ### Blind disk and memory triage
 
 Use a fresh private project with **one raw disk or memory image**. Verify
@@ -43,17 +37,17 @@ the working copy against its source. The model chooses what to read and
 can write Bash and Python scripts. The configured Chat Completions server
 must be permitted to receive data from **anywhere in the image**.
 
-Put the copy in `evidence/` as the only evidence file. The sandbox
-presents it as `/project/evidence/image.raw` to hide the original filename. Run from
-the project root with [private model settings](settings.md).
+Check the [private model settings](settings.md) and run from the project root.
 
 ```sh
-khadga -triage -gateway -chat -kit /absolute/path/to/trusted/tools
+khadga check-settings
+khadga
 ```
 
-Omit `-kit` to use the available system tools alone. In bearer mode, pipe
-the credential to stdin. Keep the tool installation outside the project.
-See [host setup](host-setup.md) for installation and sandbox checks.
+By default Khadga discovers available system tools inside the sandbox.
+For a dedicated tool kit, start with `khadga -kit /absolute/path/to/trusted/tools`.
+Keep the kit outside the project. See [host setup](host-setup.md) for
+installation and sandbox checks.
 
 Blind triage starts with a [target survey](../skills/dfir-investigation/steps/targets.md).
 The model gets the anonymous image path, available tools, command limits
@@ -229,8 +223,9 @@ To practice the reporting process on generated records, use the separate
 investigation.
 
 **After an interruption**, repeat the same triage command in the same
-project. Supply a fresh credential if required. Leave the image, tool kit,
-settings, compiled skills, exports and review files unchanged. Khadga
+project. You may rotate `model.token` in the private settings file. Leave
+the image, tool kit, other settings, compiled skills, exports and review
+files unchanged. Khadga
 can restore a missing status view from its checkpoint. A conflicting
 edit to `case/progress.md` stops recovery. A disconnected model request
 can be retried. If a command left an export
@@ -238,11 +233,37 @@ without a saved receipt, preserve the project for inspection. Repeating
 the command could duplicate a write in `/work`. Use a fresh project for a
 changed skill or checkpoint format.
 
+## Offline practice
+
+Use `khadga practice` in a separate project for small text exports or
+generated practice images. It uses a local stub, needs no configuration and
+resumes with the same command. For example, try these generated records.
+
+```sh
+practice=$(mktemp -d) && cd "$practice" || exit 1
+mkdir evidence
+printf 'time=09:00 port=3051\ntime=09:05 port=3051\n' > evidence/service.txt
+printf 'Check for repeated ports.\n' > brief.md
+khadga practice
+```
+
+**Text coverage** runs when the evidence fits the
+[export limits](#check-export-coverage). Practice also accepts a single
+record. The model sees source IDs and all records. Look up an ID in
+`case/inventory.json` and count lines from one in that file. At
+`PROBE_PASSED`, compare `case/findings.md` and `case/review.md` with
+the original lines. The stub scripts a passing review.
+
+For ordinary images, mixed binary and text evidence, empty files and
+oversized inputs, practice stops at `INVENTORIED`. Khadga explains why
+and makes no model requests. Start a separate investigation with
+`khadga` for one raw image.
+
 ### Generated image runbook
 
 The [five-item checklist](../internal/assessment/checklist.md) exercises
 project startup and recovery on the test suite’s generated FAT12 images.
-Run `khadga` as usual in a project containing only one to four such
+Run `khadga practice` in a project containing only one to four such
 images. A filename extension alone cannot select this exercise.
 
 Read `case/progress.md` alongside `case/inventory.json`. For example,
@@ -274,8 +295,8 @@ review or an integrity error leaves the run `INCOMPLETE`.
 
 ### Examiner guidance
 
-Automatic selection applies to text coverage and the generated image
-runbook. [Triage](#blind-disk-and-memory-triage) reads only a file explicitly
+Automatic selection applies to `khadga practice`.
+[Triage](#blind-disk-and-memory-triage) reads only a file explicitly
 selected with `-brief`.
 
 Khadga lists the selected files before the first request. Use visible,
@@ -390,18 +411,15 @@ Neither raw RAM nor arbitrary serial output is sent to the model.
 
 Configure the server in [local settings](settings.md). Check that the
 selected guidance and all evidence records may go to this server.
-In a project, run `khadga -gateway` for Responses or
-`khadga -gateway -chat` for Chat Completions. For scratch exercises use
-`khadga assess -export FILE -gateway` or
-`khadga assess -guest DIR -gateway -keep`.
+Investigations use Chat Completions automatically. For practice with
+the configured model, run `khadga practice -gateway` for Responses or
+`khadga practice -gateway -chat` for Chat Completions. Scratch exercises
+also accept `-gateway`, for example `khadga assess -export FILE -gateway`.
 
-- With `model.auth` set to `none`, start the command directly. Khadga
-  skips stdin and sends no authorization header.
-- With `bearer` (the default), pipe the token from a trusted credential
-  helper into the command. Use up to 8192 printable ASCII bytes without
-  spaces, optionally followed by LF or CRLF. Keep the token out of settings,
-  arguments and logs.
-  Only the supervisor reads it and adds it on the final hop.
+With bearer authentication, put the credential in `model.token` in your
+private `~/.config/khadga/khadga.json`. Only the supervisor adds it to
+requests on the final hop. With `model.auth` set to `none`, omit the token.
+No command reads a credential from stdin.
 
 Both modes support HTTPS and HTTP. HTTPS is the default and verifies the
 server certificate. HTTP sends all traffic, including any token, unencrypted.
@@ -409,8 +427,9 @@ The host relay accepts hostnames only when every result is a private or
 loopback address. It uses the first address, ignores proxy settings and
 rejects redirects. Additional host mounts are never used.
 
-The default request is streamed `POST /v1/responses` with `store: false`.
-For a gateway that supports only `POST /v1/chat/completions`, add `-chat`.
+Investigations stream `POST /v1/chat/completions`. Practice and scratch
+gateways use `POST /v1/responses` with `store: false` unless you add `-chat`.
+The generated report exercise requires `-chat` when using a gateway.
 There is no automatic fallback. Chat requires one choice, a matching finish
 reason and a stream terminator. Both protocols validate the full turn
 before dispatch and replay the tool result by ID. Each file tool can
@@ -455,8 +474,8 @@ Run `khadga assess -report` for a scripted offline example. To test a
 khadga assess -report -gateway -chat
 ```
 
-In bearer mode, pipe the credential to stdin. This command creates
-its own small FAT12 disk, NUL-delimited sample and readiness log. It
+This command creates its own small FAT12 disk, NUL-delimited sample and
+readiness log. It
 keeps the project in the private assessment directory printed at startup.
 It accepts no case evidence or guest directory. Blind triage stays separate.
 
@@ -502,21 +521,28 @@ model request.
 
 ## Monitor and retain the chat
 
-Project commands, including `khadga -triage -gateway -chat`, print the state
-directory, live chat and final outcome to stdout. Read JSON metrics from
+`khadga` and `khadga practice` print the state directory, live chat and
+final outcome to stdout. Read JSON metrics from
 `.khadga/metrics.json`. A completed project shows its outcome again without
 replaying old turns. Errors and gateway warnings go to stderr.
 
+Before the first model request, Khadga reads the image in a read-only
+sandbox to compute its SHA-256 digest. During a long read, stdout shows
+the MiB hashed, total MiB and percentage for the current file about every
+five seconds as data arrives. Khadga then checks the available tools.
+It repeats these checks on resume and before saving a draft. Startup
+messages stay out of the model conversation and `chat.jsonl`.
+
 `khadga assess` prints JSON metrics on stdout and the private assessment
 directory and live chat on stderr. Both streams can contain case data.
-Keep redirected output in a private location outside the project. A top-level
-`.txt` or `.md` file can become examiner guidance on the next run.
+Keep redirected output in a private location outside the project. During practice,
+a top-level `.txt` or `.md` file can become examiner guidance.
 
 Watch each prompt as it is submitted, then follow returned reasoning,
 assistant text, calls, injected changes and tool results as turns complete.
-Partial stream fragments cannot
-authorize writes. The monitor escapes terminal controls. Each header
-shows UTC time, event number, activity, session, turn and role. During
+Partial stream fragments cannot authorize writes. The monitor escapes
+terminal controls. Each header shows UTC time, event number, activity,
+session, turn and role. During
 triage, compare the input estimate with the current model's window.
 Previous usage comes from the preceding response in that session when
 the provider reports token counts.
@@ -547,8 +573,8 @@ above `project/`.
 khadga assess -resume DIR
 ```
 
-For a gateway run, repeat `-gateway` and the original protocol choice
-(`-chat` if used). Supply a token on stdin only for bearer authentication.
+For a scratch assessment using a gateway, repeat `-gateway` and the
+original protocol choice (`-chat` if used). You can rotate `model.token`.
 The scheme, authentication mode, other model settings and limits must match.
 Omit `-guest`, `-export` and `-keep`. Resume uses
 the existing private directory and keeps the project. Only one supervisor

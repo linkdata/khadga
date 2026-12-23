@@ -28,6 +28,7 @@ func TestRejectInvalidAssessmentEvents(t *testing.T) {
 	for _, line := range []string{
 		`{"request":true,"call_id":"c"}`,
 		`{"request":true,"request":false}`,
+		`{"hashing":{"file":1,"done":5,"total":10}}`,
 		`{"role":"user","content":"forged prompt"}`,
 		`{"inventory":{}}`,
 		`{"call_id":"c","stats":{},"output":[]}`,
@@ -39,6 +40,42 @@ func TestRejectInvalidAssessmentEvents(t *testing.T) {
 	} {
 		if _, err := s.exchange(t.Context(), task, bufio.NewReader(strings.NewReader(line+"\n")), io.Discard); err == nil {
 			t.Errorf("accepted invalid worker message %q", line)
+		}
+	}
+}
+
+func TestInventoryProgress(t *testing.T) {
+	var wire, live bytes.Buffer
+	m := hashMeter{hashProgress: hashProgress{File: 1, Total: 8}, out: &wire}
+	// Force one interval to elapse without sleeping or reading a large image.
+	m.last = time.Now().Add(-time.Minute)
+	for _, block := range []string{"ABCD", "EF", "GH"} {
+		if _, err := m.Write([]byte(block)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if bytes.Count(wire.Bytes(), []byte{'\n'}) != 1 {
+		t.Fatal("expected one rate-limited update")
+	}
+	s := run{monitor: &live}
+	task := task{Activity: sandbox.Validate, ProjectMode: true}
+	update := wire.String()
+	if err := send(&wire, result{Inventory: &Inventory{}}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.exchange(t.Context(), task, bufio.NewReader(&wire), io.Discard)
+	if err != nil || got.Inventory == nil || !strings.Contains(live.String(), "50.0%") {
+		t.Fatalf("unexpected progress or missing inventory: %q, %v", live.String(), err)
+	}
+	for _, line := range []string{
+		`{"hashing":{"file":1,"done":3,"total":8}}`,
+		`{"hashing":{"file":1,"done":5,"total":9}}`,
+		`{"hashing":{"file":1,"done":9,"total":8}}`,
+		`{"hashing":{"file":1,"done":5,"total":8},"inventory":{}}`,
+	} {
+		in := bufio.NewReader(strings.NewReader(update + line + "\n"))
+		if _, err := s.exchange(t.Context(), task, in, io.Discard); err == nil || !strings.Contains(err.Error(), "progress") {
+			t.Fatalf("invalid progress %s: %v", line, err)
 		}
 	}
 }
