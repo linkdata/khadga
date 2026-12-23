@@ -502,10 +502,19 @@ model request.
 
 ## Monitor and retain the chat
 
-The CLI prints metrics as JSON on stdout. It shows the private run directory
-and a readable monitor on stderr. Watch each prompt as it is submitted,
-then follow returned reasoning, assistant text, calls, injected changes
-and tool results as turns complete. Partial stream fragments cannot
+Project commands, including `khadga -triage -gateway -chat`, print the state
+directory, live chat and final outcome to stdout. Read JSON metrics from
+`.khadga/metrics.json`. A completed project shows its outcome again without
+replaying old turns. Errors and gateway warnings go to stderr.
+
+`khadga assess` prints JSON metrics on stdout and the private assessment
+directory and live chat on stderr. Both streams can contain case data.
+Keep redirected output in a private location outside the project. A top-level
+`.txt` or `.md` file can become examiner guidance on the next run.
+
+Watch each prompt as it is submitted, then follow returned reasoning,
+assistant text, calls, injected changes and tool results as turns complete.
+Partial stream fragments cannot
 authorize writes. The monitor escapes terminal controls. Each header
 shows UTC time, event number, activity, session, turn and role. During
 triage, compare the input estimate with the current model's window.

@@ -25,9 +25,12 @@ printf 'Check for repeated ports.\n' > brief.md
 khadga
 ```
 
-Run `khadga` again in the same directory to resume. Keep the evidence,
-brief and generated files unchanged. Watch the chat in the terminal or
-read `.khadga/chat.jsonl` later.
+Repeat the same command in the project directory to resume. Keep the
+evidence, brief and generated files unchanged. Run `khadga -h` for options.
+
+Project runs print the live chat and final outcome to stdout. **Keep this
+output private.** Read the chat later in `.khadga/chat.jsonl` and use
+`.khadga/metrics.json` for machine-readable results.
 
 - **INVENTORIED** means Khadga recorded file sizes and SHA-256 digests in
   `case/inventory.json`. Content analysis is pending.

@@ -17,35 +17,63 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const assessUsage = "[-gateway [-chat]] | -triage [-brief FILE] [-kit DIR] -gateway -chat | assess -report [-resume DIR] [-gateway -chat] | assess (-guest DIR [-keep] | -export FILE [-export FILE ...] | -resume DIR) [-gateway [-chat]]"
+const projectUsage = `usage: khadga [-gateway [-chat]]
+       khadga -triage -gateway -chat [-brief FILE] [-kit DIR]`
+
+const projectGuide = `Create a private project folder and put the original files in evidence/.
+Run Khadga from the project folder. Repeat the same command to resume.
+
+  khadga                         Inventory files and check small text exports
+  khadga -triage -gateway -chat  Investigate one raw disk or memory image
+  khadga check-settings          Validate ~/.config/khadga/local.json
+  khadga synthetic               Test the sandbox offline
+  khadga assess -h               Show practice and export options
+
+The default model is an offline stub. Live chat goes to stdout. Keep it private.
+Read past turns in .khadga/chat.jsonl and metrics in .khadga/metrics.json.
+During triage, follow case/progress.md and review the draft in case/triage.md.`
+
+const assessUsage = `usage: khadga assess -report [-resume DIR] [-gateway -chat]
+       khadga assess -guest DIR [-keep] [-gateway [-chat]]
+       khadga assess -export FILE [-export FILE ...] [-gateway [-chat]]
+       khadga assess -resume DIR [-gateway [-chat]]`
+
+const assessGuide = `Run a separate assessment with the offline stub or a configured gateway.
+The private directory and live chat go to stderr. JSON metrics go to stdout.
+To resume, use the printed directory and repeat the original model flags.`
 
 func assess(args []string, stdin io.Reader) error {
 	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
-	gateway := flags.Bool("gateway", false, "use the configured private model server (bearer authentication reads a token from stdin)")
-	chat := flags.Bool("chat", false, "use Chat Completions instead of Responses with -gateway")
+	gateway := flags.Bool("gateway", false, "send case data to the configured model (bearer token on stdin if needed)")
+	chat := flags.Bool("chat", false, "use Chat Completions with -gateway (default protocol is Responses)")
 	var guest, resume, kit, brief string
 	var keep, report, triage bool
 	var exports []string
 	project := len(args) == 0 || args[0] != "assess"
+	usage, guide := projectUsage, projectGuide
 	if project {
-		flags.BoolVar(&triage, "triage", false, "start or resume a disk or memory examination using Chat Completions")
-		flags.StringVar(&brief, "brief", "", "send one project-root .md or .txt examiner brief to the investigator with -triage")
-		flags.StringVar(&kit, "kit", "", "trusted forensic tool installation for -triage")
+		flags.BoolVar(&triage, "triage", false, "examine one image with -gateway -chat (otherwise inventory only)")
+		flags.StringVar(&brief, "brief", "", "focus triage on questions in a project-root .md or .txt `FILE`")
+		flags.StringVar(&kit, "kit", "", "add trusted triage tools from `DIR` (absolute path)")
 	} else {
 		args = args[1:]
-		flags.BoolVar(&report, "report", false, "write and review a full report on generated evidence (offline or with -gateway -chat)")
-		flags.StringVar(&guest, "guest", "", "synthetic guest capture directory containing serial.log and mem.raw")
-		flags.Func("export", "check a text export and keep the result (repeat for each file)", func(path string) error {
+		usage, guide = assessUsage, assessGuide
+		flags.BoolVar(&report, "report", false, "write and review a full report on generated evidence")
+		flags.StringVar(&guest, "guest", "", "read serial.log and mem.raw from synthetic guest capture `DIR`")
+		flags.Func("export", "check a text export `FILE` and keep the result (repeat for each file)", func(path string) error {
 			if path == "" {
 				return errors.New("empty export path")
 			}
 			exports = append(exports, path)
 			return nil
 		})
-		flags.StringVar(&resume, "resume", "", "resume an existing private assessment directory")
+		flags.StringVar(&resume, "resume", "", "resume a private assessment in `DIR`")
 		flags.BoolVar(&keep, "keep", false, "also keep the synthetic project and images")
 	}
-	err := flags.Parse(args)
+	err := parseFlags(flags, args, usage, guide)
+	if err == flag.ErrHelp {
+		return nil
+	}
 	// An explicitly empty path must never select a different mode.
 	flags.Visit(func(f *flag.Flag) {
 		if (f.Name == "guest" || f.Name == "resume" || f.Name == "brief") && f.Value.String() == "" {
@@ -60,7 +88,7 @@ func assess(args []string, stdin io.Reader) error {
 	}
 	if err != nil || flags.NArg() != 0 || modes != 1 || (guest == "" && keep) ||
 		(*chat && !*gateway) || (report && *gateway && !*chat) || (triage && !*chat) || ((kit != "" || brief != "") && !triage) {
-		return errors.New("usage: khadga " + assessUsage)
+		return errors.New(usage)
 	}
 	cfg := settings.Defaults()
 	var token string
@@ -87,9 +115,14 @@ func assess(args []string, stdin io.Reader) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(os.Stderr, "project state: %q\n", filepath.Join(dir, ".khadga"))
+		if _, err := fmt.Printf("Project state in %q\n", filepath.Join(dir, ".khadga")); err != nil {
+			return err
+		}
+		opt.Monitor = os.Stdout
 		opt.Triage, opt.Kit, opt.Brief = triage, kit, brief
-		return writeMetrics(assessment.RunProject(ctx, dir, cfg, opt))
+		result, runErr := assessment.RunProject(ctx, dir, cfg, opt)
+		_, err = fmt.Println(result.Outcome)
+		return errors.Join(runErr, err)
 	}
 	root := resume
 	if root == "" {

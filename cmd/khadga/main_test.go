@@ -1,13 +1,49 @@
 package main
 
 import (
+	"encoding/json/jsontext"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/linkdata/khadga/internal/settings"
 )
+
+func cliOutput(t *testing.T, args ...string) (string, string) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], append([]string{"khadga"}, args...)...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	stdout, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("khadga %v: %v\n%s", args, err, stderr.String())
+	}
+	return string(stdout), stderr.String()
+}
+
+func TestHelp(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-h"}, "evidence/"},
+		{[]string{"--help"}, "khadga -triage -gateway -chat"},
+		{[]string{"help"}, "stdout"},
+		{[]string{"-gateway", "-help"}, "resume"},
+		{[]string{"assess", "-h"}, "khadga assess -export FILE"},
+		{[]string{"synthetic", "--help"}, "sandbox"},
+		{[]string{"check-settings", "-h"}, "local.json"},
+	} {
+		out, diagnostics := cliOutput(t, tt.args...)
+		if !strings.Contains(out, tt.want) || strings.Count(out, "usage:") != 1 || diagnostics != "" {
+			t.Errorf("%v: stdout %q, stderr %q", tt.args, out, diagnostics)
+		}
+	}
+}
 
 func TestSettingsBeforeStartup(t *testing.T) {
 	home, scratch := t.TempDir(), t.TempDir()
@@ -196,8 +232,11 @@ func TestProjectOptions(t *testing.T) {
 	}
 }
 
-// The sandbox re-execs the CLI test binary for each worker.
+// Exercise the real CLI streams and let the sandbox re-exec the worker.
 func TestMain(m *testing.M) {
+	if len(os.Args) >= 2 && os.Args[1] == "khadga" {
+		os.Exit(run(os.Args[2:]))
+	}
 	if len(os.Args) == 2 && os.Args[1] == "assessment-worker" {
 		os.Exit(run(os.Args[1:]))
 	}
@@ -216,15 +255,20 @@ func TestSandboxProjectCLI(t *testing.T) {
 	if err := os.WriteFile("evidence/events.txt", []byte("port=3051\nport=3052\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if run(nil) != 0 {
-		t.Fatal("bare invocation failed")
+	out, diagnostics := cliOutput(t)
+	if !strings.Contains(out, "session 1 · turn 1") || !strings.HasSuffix(out, "\nPROBE_PASSED\n") || diagnostics != "" {
+		t.Fatalf("expected live project output and outcome on stdout, got %q, stderr %q", out, diagnostics)
+	}
+	if data, err := os.ReadFile(".khadga/metrics.json"); err != nil || !jsontext.Value(data).IsValid() {
+		t.Fatalf("missing JSON project metrics: %v", err)
 	}
 	before, err := os.ReadFile(".khadga/chat.jsonl")
 	if err != nil || len(before) == 0 {
 		t.Fatalf("missing project chat: %v", err)
 	}
-	if run(nil) != 0 {
-		t.Fatal("automatic resume failed")
+	out, diagnostics = cliOutput(t)
+	if strings.Contains(out, "session 1") || !strings.HasSuffix(out, "\nPROBE_PASSED\n") || diagnostics != "" {
+		t.Fatalf("expected outcome without replay on resume, got %q, stderr %q", out, diagnostics)
 	}
 	if after, err := os.ReadFile(".khadga/chat.jsonl"); err != nil || string(after) != string(before) {
 		t.Fatal("automatic resume changed completed project chat")
@@ -237,8 +281,9 @@ func TestSandboxReportCLI(t *testing.T) {
 	}
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	if run([]string{"assess", "-report"}) != 0 {
-		t.Fatal("offline report failed")
+	out, diagnostics := cliOutput(t, "assess", "-report")
+	if !jsontext.Value(out).IsValid() || !strings.Contains(diagnostics, "session 1") {
+		t.Fatalf("expected assessment JSON on stdout and chat on stderr, got %q, %q", out, diagnostics)
 	}
 	base := filepath.Join(home, ".local/state/khadga/assessments")
 	dirs, err := os.ReadDir(base)
