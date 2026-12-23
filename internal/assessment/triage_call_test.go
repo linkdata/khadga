@@ -8,7 +8,8 @@ import (
 )
 
 func TestTriageRunSize(t *testing.T) {
-	r := triageRun{tools: []string{"bash"}}
+	var r triageRun
+	r.Programs = []string{"bash"}
 	check := func(body string, want string) {
 		t.Helper()
 		_, err := r.command(entry{Role: "call", Name: "run", Content: body})
@@ -111,7 +112,8 @@ func TestTriageRejectedCallID(t *testing.T) {
 	if _, err := x.run(); err == nil || !strings.Contains(err.Error(), "duplicate triage call ID") || len(x.executed) != 0 {
 		t.Fatalf("accepted reused call ID after rejection: %v", err)
 	}
-	x.reject()
+	x.opts.Brief = "missing.md"
+	x.reject("stopped", "cannot resume", "duplicate triage call ID", "new project")
 }
 
 func TestTriageRejectedCallAtBoundary(t *testing.T) {

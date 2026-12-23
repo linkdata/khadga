@@ -20,6 +20,8 @@ const projectUsage = `usage: khadga [-brief FILE] [-kit DIR]`
 const projectGuide = `Start or resume an investigation using the configured Chat Completions model.
 Put one raw disk or memory image in evidence/ inside a private project folder.
 Run khadga from that folder. Repeat the same command after an interruption.
+If the investigation is complete, khadga checks the saved files and shows
+the draft location. For another investigation, use a new project folder.
 
   khadga                       Survey the image and investigate
   khadga -brief questions.md   Start with questions from the project folder
@@ -30,6 +32,10 @@ Run khadga from that folder. Repeat the same command after an interruption.
 
 Set model.token for bearer authentication or model.auth to "none" for keyless
 access. Keep khadga.json private (chmod 600).
+Set sandbox.kit to the absolute path of a trusted forensic tool kit outside
+the project. Omit it for system tools only. Startup lists the tools that
+passed sandbox checks. Resume with the same kit and contents.
+
 Running khadga allows case data to reach the configured models. Keep stdout
 private. Follow case/progress.md and review the draft in case/triage.md.
 Read past turns in .khadga/chat.jsonl and metrics in .khadga/metrics.json.`
@@ -60,7 +66,7 @@ func assess(args []string) error {
 	if !scratch && !practice {
 		gateway, chat = true, true
 		flags.StringVar(&brief, "brief", "", "focus on questions in a project-root .md or .txt `FILE`")
-		flags.StringVar(&kit, "kit", "", "add trusted tools from `DIR` (absolute path)")
+		flags.StringVar(&kit, "kit", "", "override sandbox.kit with trusted tools from `DIR` (absolute path)")
 	} else {
 		args = args[1:]
 		usage, guide = practiceUsage, practiceGuide
@@ -101,20 +107,34 @@ func assess(args []string) error {
 		(chat && !gateway) || (report && gateway && !chat) {
 		return errors.New(usage)
 	}
-	cfg := settings.Defaults()
-	var token string
-	if gateway {
-		cfg, token, err = settings.Load()
+	if kit != "" && !settings.ValidMountPath(kit) {
+		return errors.New("-kit requires a clean absolute path to a dedicated tool kit directory")
+	}
+	loadSettings := func() (settings.Settings, string, error) {
+		cfg, token, err := settings.Load()
 		if err != nil {
-			return err
+			return cfg, "", err
+		}
+		if kit != "" {
+			cfg.Sandbox.Kit = kit
 		}
 		if cfg.Model.Scheme == "http" {
 			fmt.Fprintln(os.Stderr, "Warning! HTTP sends model traffic and any bearer token without encryption.")
 		}
+		return cfg, token, nil
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	opt := assessment.Options{FullReport: report, Exports: exports, Resume: resume != "", Gateway: gateway, Token: token, Chat: chat, Monitor: os.Stderr}
+	opt := assessment.Options{FullReport: report, Exports: exports, Resume: resume != "", Gateway: gateway, Chat: chat, Monitor: os.Stderr}
+	cfg := settings.Defaults()
+	if !scratch && !practice {
+		opt.Triage, opt.Brief, opt.LoadSettings = true, brief, loadSettings
+	} else if gateway {
+		cfg, opt.Token, err = loadSettings()
+		if err != nil {
+			return err
+		}
+	}
 	if !scratch {
 		dir, err := os.Getwd()
 		if err != nil {
@@ -124,8 +144,10 @@ func assess(args []string) error {
 			return err
 		}
 		opt.Monitor = os.Stdout
-		opt.Triage, opt.Kit, opt.Brief = !practice, kit, brief
 		result, runErr := assessment.RunProject(ctx, dir, cfg, opt)
+		if opt.Triage && runErr != nil {
+			return runErr // A failed check does not change the saved outcome.
+		}
 		_, err = fmt.Println(result.Outcome)
 		return errors.Join(runErr, err)
 	}

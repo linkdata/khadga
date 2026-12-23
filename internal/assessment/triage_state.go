@@ -65,6 +65,8 @@ type triageCheckpoint struct {
 	PriorProgress   string          `json:"prior_progress_sha256,omitempty"`
 	Checksum        string          `json:"checksum,omitempty"`
 	Identity        string          `json:"identity"`
+	Bindings        triageBindings  `json:"bindings,omitzero"`
+	Programs        []string        `json:"programs,omitempty"`
 	ToolSHA256      string          `json:"tools_sha256"`
 	InventorySHA256 string          `json:"inventory_sha256"`
 	Started         time.Time       `json:"started"`
@@ -98,7 +100,6 @@ type triageRun struct {
 	transcript                              digest.Hash
 	monitor                                 io.Writer
 	worker                                  sandbox.Config
-	tools                                   []string
 	runTool                                 jsontext.Value
 	model                                   responses.Chat
 	method, skillDigest, rendered           string
@@ -106,9 +107,6 @@ type triageRun struct {
 }
 
 func (s *run) triage(ctx context.Context, cfg settings.Settings, opt Options, ops triageOps) (Metrics, error) {
-	if !opt.Gateway || !opt.Chat {
-		return s.Metrics, errors.New("investigation requires a Chat Completions gateway")
-	}
 	var err error
 	s.binary, err = os.Executable()
 	if err != nil {
@@ -124,7 +122,7 @@ func (s *run) triage(ctx context.Context, cfg settings.Settings, opt Options, op
 		}
 	}
 	r := &triageRun{triageOps: ops, monitor: opt.Monitor, transcript: sha256.New(),
-		worker: sandbox.Config{Binary: s.binary, Project: s.project, Kit: opt.Kit, ProjectMode: true, Activity: sandbox.Validate}}
+		worker: sandbox.Config{Binary: s.binary, Project: s.project, ProjectMode: true, Activity: sandbox.Validate}}
 	r.Outcome = "INCOMPLETE"
 	err = r.start(ctx, s.projectDir, cfg, opt)
 	if err != nil {
@@ -146,22 +144,9 @@ func (r *triageRun) status(format string, args ...any) error {
 }
 
 func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Settings, opt Options) error {
-	if err := r.prepareChecklist(); err != nil {
-		return err
-	}
-	if opt.Brief != "" {
-		files, err := readGuidanceFiles(project, []string{opt.Brief})
-		if err != nil {
-			return err
-		}
-		if !nonblank(files[0].Text) {
-			return errors.New("empty examiner brief")
-		}
-		r.method += "\n" + guidancePrompt(files)
-	}
 	r.Started = r.now().UTC()
 	if opt.Resume {
-		if err := r.status("Loading the saved investigation from .khadga/run.json..."); err != nil {
+		if err := r.status("Checking the saved investigation in .khadga/run.json..."); err != nil {
 			return err
 		}
 		root, err := localfile.OpenAt(project, ".khadga", syscall.O_DIRECTORY)
@@ -171,17 +156,43 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		defer root.Close()
 		r.root = root
 		if err := checkStateFiles(root, true); err != nil {
-			return err
+			return fmt.Errorf("cannot verify .khadga/: %w. Restore the original private project files from backup. %s", err, freshProject)
 		}
 		if err := r.load(); err != nil {
+			return fmt.Errorf("cannot read .khadga/run.json: %w. Restore the original checkpoint or use the Khadga build that saved it. %s", err, freshProject)
+		}
+	}
+	// A terminal checkpoint needs only the saved project, never a live environment.
+	finished := r.Outcome == "TRIAGE_DRAFT" || r.Stopped
+	var inventory []byte
+	var err error
+	if !finished {
+		if opt.Resume {
+			if err := r.status("Checking whether the interrupted investigation can resume..."); err != nil {
+				return err
+			}
+		} else if err := r.status("Starting a new investigation."); err != nil {
 			return err
 		}
-	} else if err := r.status("Starting a new investigation."); err != nil {
-		return err
-	}
-	inventory, err := r.inputs(ctx, opt.Resume)
-	if err != nil {
-		return err
+		if opt.LoadSettings != nil {
+			cfg, opt.Token, err = opt.LoadSettings()
+			if err != nil {
+				if opt.Resume {
+					return fmt.Errorf("%w\nRestore the original settings in khadga.json and repeat the same command", err)
+				}
+				return err
+			}
+		}
+		if err := r.prepareInvestigation(project, cfg, opt); err != nil {
+			return err
+		}
+		inventory, err = r.inputs(ctx, opt.Resume)
+		if err != nil {
+			return err
+		}
+		if err := r.status("Available tools (%d) · %s", len(r.Programs), strings.Join(r.Programs, ", ")); err != nil {
+			return err
+		}
 	}
 	if !opt.Resume {
 		if err := ctx.Err(); err != nil {
@@ -200,7 +211,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	}
 	r.dir, err = localfile.OpenAt(project, "case", syscall.O_DIRECTORY)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot open case/: %w. Restore the original case directory before retrying", err)
 	}
 	defer r.dir.Close()
 	if !opt.Resume {
@@ -215,22 +226,22 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	}
 	r.reviews, err = localfile.OpenAt(r.dir, "reviews", syscall.O_DIRECTORY)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot open case/reviews/: %w. Restore the original review directory before retrying", err)
 	}
 	defer r.reviews.Close()
 	r.exports, err = localfile.OpenAt(r.dir, "exports", syscall.O_DIRECTORY)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot open case/exports/: %w. Restore the original exports directory before retrying", err)
 	}
 	defer r.exports.Close()
 	r.work, err = localfile.OpenAt(r.root, "work", syscall.O_DIRECTORY)
 	if err != nil {
-		return err
+		return fmt.Errorf("cannot open .khadga/work/: %w. Restore the original working directory before retrying", err)
 	}
 	defer r.work.Close()
 
 	// A copied case must never spend another project's reservations.
-	identity := fmt.Sprintf("%#v %q %q %q %q %q %q", cfg, opt.Kit, runSchema+submitSchema, summaryPrompt+runReminder+reportReminder, reviewSchema+recordSchema+finishReview, r.skillDigest, r.method)
+	var identity string
 	for _, dir := range []*os.File{project, r.root, r.dir, r.exports, r.work, r.reviews} {
 		info, err := dir.Stat()
 		if err != nil {
@@ -238,7 +249,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		}
 		st := info.Sys().(*syscall.Stat_t)
 		if dir != project && (info.Mode().Perm() != 0700 || st.Uid != uint32(os.Geteuid())) {
-			return errors.New("expected private triage directories")
+			return fmt.Errorf("project directory %q must be private. Check that you own it and its permissions are 0700", dir.Name())
 		}
 		identity += fmt.Sprintf(" %d:%d", st.Dev, st.Ino)
 	}
@@ -253,19 +264,19 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	defer r.chat.Close()
 
 	if opt.Resume {
-		if hash(identity) != r.Identity {
-			return errors.New("triage project, settings, examiner brief or investigation skill changed")
+		if !finished && hash(identity) != r.Identity {
+			return fmt.Errorf("cannot resume because the project or a working directory was copied or replaced. Run khadga in the original project folder. %s", freshProject)
 		}
 		if err := r.status("Verifying the saved inventory, exports and chat..."); err != nil {
 			return err
 		}
-		if err := r.verify(ctx, project, inventory); err != nil {
-			return err
+		if err := r.verify(ctx, project); err != nil {
+			return fmt.Errorf("cannot verify the saved investigation: %w. Preserve the current files and restore the matching originals from backup. %s", err, freshProject)
 		}
 		if err := r.restoreChat(); err != nil {
-			return err
+			return fmt.Errorf("cannot verify .khadga/chat.jsonl: %w. Restore the original chat for this checkpoint. %s", err, freshProject)
 		}
-		if r.Outcome == "TRIAGE_DRAFT" || r.Stopped {
+		if finished {
 			// A crash can land between the checkpoint and metrics writes.
 			// Leave an already matching summary untouched.
 			data, err := localfile.Read(r.root, "metrics.json", 4*maxEventBytes)
@@ -276,12 +287,18 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 				}
 			}
 			if r.Stopped {
-				return errors.New(r.Triage.Reason)
+				return stoppedInvestigation(errors.New(r.Triage.Reason))
 			}
-			return r.status("Verified the completed investigation. The draft is in case/triage.md.")
+			return r.status("Investigation already complete. Review the saved draft in case/triage.md.\nVerified the saved files. The source image and current tools were not checked.\n%s", freshProject)
 		}
 		if r.Draft != "" {
+			if err := r.status("Recovering the interrupted draft submission without another model request."); err != nil {
+				return err
+			}
 			return r.publishDraft(ctx)
+		}
+		if err := r.status("Resuming the interrupted investigation from the saved checkpoint."); err != nil {
+			return err
 		}
 	} else {
 		r.Identity, r.InventorySHA256 = hash(identity), hash(string(inventory))
@@ -309,16 +326,18 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		r.Limits["export_bytes"] = triageOutputLimit
 	}
 	if err := r.collect(ctx, cfg, opt); err != nil {
-		return err
+		if r.Stopped {
+			return stoppedInvestigation(err)
+		}
+		return fmt.Errorf("investigation interrupted: %w\nKeep this project intact. Repeat the same khadga command to check the saved work and resume", err)
 	}
 	if err := r.status("Rechecking evidence and tools before saving the draft."); err != nil {
 		return err
 	}
-	inventory, err = r.inputs(ctx, true)
-	if err != nil {
-		return err
+	if _, err := r.inputs(ctx, true); err != nil {
+		return fmt.Errorf("cannot finish saving the draft: %w", err)
 	}
-	if err := r.verify(ctx, project, inventory); err != nil {
+	if err := r.verify(ctx, project); err != nil {
 		return err
 	}
 	return r.publishDraft(ctx)
@@ -330,10 +349,17 @@ func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
 	}
 	inv, err := r.inspect(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("cannot read evidence/: %w. Check the original image and its permissions", err)
 	}
 	if len(inv.Files) != 1 || inv.Files[0].Bytes == 0 {
-		return nil, errors.New("triage requires a single raw disk or memory image in evidence/")
+		return nil, errors.New("expected one nonempty disk or memory image in evidence/. Keep each investigation in a separate project")
+	}
+	inventory, err := inv.inventoryJSON()
+	if err != nil {
+		return nil, err
+	}
+	if resume && hash(string(inventory)) != r.InventorySHA256 {
+		return nil, fmt.Errorf("evidence/ no longer matches case/inventory.json. Restore the original image with its original name and SHA-256. %s", freshProject)
 	}
 	r.worker.Image = inv.Files[0].Name
 	r.DiskBytes = int(inv.Files[0].Bytes)
@@ -342,33 +368,27 @@ func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
 	}
 	d, err := availableTools(ctx, r.worker, r.execute)
 	if err != nil {
-		return nil, err
+		if resume {
+			return nil, fmt.Errorf("%w\n%s", err, r.toolChange(nil))
+		}
+		return nil, fmt.Errorf("%w. Check the sandbox and the trusted kit selected by sandbox.kit or -kit", err)
 	}
-	id := hash(fmt.Sprintf("%q %s", d.Programs, d.SHA256))
-	if resume && id != r.ToolSHA256 {
-		return nil, errors.New("triage tool selection or identity changed")
+	if resume && (d.SHA256 != r.ToolSHA256 || !slices.Equal(r.Programs, d.Programs) || r.Bindings.Kit != hash(r.worker.Kit)) {
+		return nil, r.toolChange(d.Programs)
 	}
-	r.ToolSHA256, r.tools = id, d.Programs
-	if err := r.status("Found %d available tools.", len(r.tools)); err != nil {
-		return nil, err
-	}
-	return inv.inventoryJSON()
+	r.ToolSHA256, r.Programs = d.SHA256, d.Programs
+	return inventory, nil
 }
 
 func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Options) error {
 	if opt.Monitor != nil {
 		fmt.Fprintf(opt.Monitor, "To request an interim report from the project directory, run touch .khadga/%s\n", reportMarker)
-		var unavailable []string
-		for _, name := range triagePrograms {
-			if !slices.Contains(r.tools, name) {
-				unavailable = append(unavailable, name)
-			}
-		}
+		unavailable := toolDifference(triagePrograms, r.Programs)
 		if len(unavailable) > 0 {
 			fmt.Fprintf(opt.Monitor, "Unavailable in the sandbox: %s\n", strings.Join(unavailable, ", "))
 		}
 	}
-	names, _ := json.Marshal(r.tools)
+	names, _ := json.Marshal(r.Programs)
 	r.runTool = jsontext.Value(fmt.Sprintf(runSchema, names))
 	if !opt.Resume {
 		if err := r.beginSession(); err != nil {
@@ -404,13 +424,10 @@ func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Opti
 	return r.investigate(ctx)
 }
 
-func (r *triageRun) verify(ctx context.Context, project *os.File, inventory []byte) error {
-	if hash(string(inventory)) != r.InventorySHA256 {
-		return errors.New("evidence changed during triage")
-	}
+func (r *triageRun) verify(ctx context.Context, project *os.File) error {
 	data, err := localfile.Read(r.dir, "inventory.json", maxInventoryBytes)
-	if err != nil || !bytes.Equal(inventory, data) {
-		return errors.Join(err, errors.New("triage inventory changed"))
+	if err != nil || hash(string(data)) != r.InventorySHA256 {
+		return errors.Join(err, errors.New("case/inventory.json is missing or differs from the saved checkpoint"))
 	}
 	for _, item := range []struct{ parent, file *os.File }{{project, r.root}, {project, r.dir}, {r.dir, r.exports}, {r.root, r.chat}, {r.root, r.work}, {r.dir, r.reviews}} {
 		if err := verifyPinned(item.parent, item.file); err != nil {
@@ -426,11 +443,11 @@ func (r *triageRun) verify(ctx context.Context, project *os.File, inventory []by
 	draft, err := localfile.Read(r.dir, "triage.md", maxEventBytes)
 	if err == nil {
 		if r.Draft == "" || string(draft) != r.Draft {
-			return errors.New("conflicting triage draft")
+			return errors.New("case/triage.md differs from the saved draft")
 		}
 		count++
 	} else if !errors.Is(err, os.ErrNotExist) || r.Outcome == "TRIAGE_DRAFT" {
-		return err
+		return fmt.Errorf("case/triage.md is missing or unreadable: %w", err)
 	}
 	for _, check := range []struct {
 		dir   *os.File
@@ -450,7 +467,7 @@ func (r *triageRun) verify(ctx context.Context, project *os.File, inventory []by
 	for _, c := range r.Receipts {
 		if !c.Reused {
 			if _, err := c.reopen(ctx, r.exports); err != nil {
-				return err
+				return fmt.Errorf("cannot verify case/exports/%s.out: %w", c.Export.ID, err)
 			}
 		}
 	}

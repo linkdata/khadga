@@ -23,10 +23,10 @@ func TestTriageBrief(t *testing.T) {
 			x.opts.Brief = name
 			x.cut("compaction", 0)
 			x.opts.Brief = ""
-			x.reject()
+			x.reject("examiner brief changed", "-brief", "new project")
 			x.opts.Brief = name
 			write("Inspect only the first byte.")
-			x.reject()
+			x.reject("examiner brief changed", "-brief")
 			write(scope)
 			x.draft(4, 2)
 			for i, raw := range x.requests() {

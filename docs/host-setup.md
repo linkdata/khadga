@@ -85,8 +85,8 @@ sudo apt-get install libevtx-utils libregf-utils libesedb-utils libvshadow-utils
 ```
 
 Check for `/usr/lib/file/magic.mgc` and try `mmls -V` for disk analysis.
-The worker mounts `/usr/bin` and `/usr/lib` read-only. Tools installed only
-in a home directory or `/usr/local` are invisible there. Dependencies in
+The worker mounts `/usr/bin` and `/usr/lib` read-only. Tools installed in
+a home directory or `/usr/local` need a configured kit. Dependencies in
 `/usr/share` or `/etc` can also be unavailable. Verify important features
 inside the sandbox with generated inputs.
 
@@ -197,16 +197,20 @@ system tools unchanged across restarts. Khadga fingerprints mounted kit
 files. Set `PYTHONDONTWRITEBYTECODE=1` when running kit tools on the host
 to avoid adding Python cache files.
 
-## 5. Configure the model for blind triage
+## 5. Configure the model and tools
 
 Use [private settings](settings.md) in `~/.config/khadga/khadga.json`.
 Choose a gateway and models authorized to receive any data from the
 image. Store a bearer credential in `model.token`, or set `model.auth` to
-`none` for a keyless server. Protect the file with mode `0600`. Run
-`khadga check-settings` to validate it locally without contacting the server.
+`none` for a keyless server. Protect the file with mode `0600`.
+
+If you prepared a kit above, run `realpath "$kit"` and copy the resulting
+absolute path into [`sandbox.kit`](settings.md#forensic-tool-kit). Omit
+that field to use system tools alone. Run `khadga check-settings` to
+validate the settings locally without contacting the server.
 
 Follow [blind triage](go-assessment.md#blind-disk-and-memory-triage) to
 prepare a private project with one verified raw working copy. From that
-project run `khadga` to use system tools or `khadga -kit "$kit"` to include
-the dedicated tool kit. Repeat the same command to resume. Protect the
-project, chat and exports as case material.
+project run `khadga` and check the tool list printed at startup. Use
+`-kit DIR` to override the configured path. Repeat the same command to
+resume. Protect the project, chat and exports as case material.

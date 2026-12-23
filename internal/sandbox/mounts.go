@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/linkdata/khadga/internal/settings"
 )
 
 const Project = "/project"
@@ -199,7 +201,7 @@ func (cfg Config) pinKit(host *os.File, pins map[string]*os.File) ([]string, err
 	if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" {
 		return nil, fmt.Errorf("forensic tools require isolated project validation")
 	}
-	if !filepath.IsAbs(cfg.Kit) || filepath.Clean(cfg.Kit) != cfg.Kit || cfg.Kit == "/" {
+	if !settings.ValidMountPath(cfg.Kit) {
 		return nil, fmt.Errorf("expected a clean absolute tool kit directory")
 	}
 	overlaps := func(src string) bool {
@@ -291,7 +293,7 @@ func (cfg Config) pinKit(host *os.File, pins map[string]*os.File) ([]string, err
 		destinations = append(destinations, m.dst)
 	}
 	if len(destinations) == 0 {
-		return nil, fmt.Errorf("no tool installation found under -kit")
+		return nil, fmt.Errorf("no tool installation found in the selected kit directory")
 	}
 	return destinations, nil
 }

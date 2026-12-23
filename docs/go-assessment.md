@@ -1,17 +1,18 @@
 # Projects and assessments
 
 The [examiner’s guide](../README.md) covers setup and the first investigation.
-Running `khadga` authorizes the [configured models](settings.md) to receive
-case data. Use a separate private folder for each investigation and protect
-its entire contents as case data. For an offline test, use
+Starting or resuming an investigation allows the
+[configured models](settings.md) to receive case data. Use a separate
+private folder for each investigation and protect its entire contents.
+For an offline test, use
 [`khadga practice`](#offline-practice) or `khadga synthetic`.
 
 ## Project folders
 
 Put one verified raw disk or memory image in `evidence/`. Run `khadga`
-in its parent folder. Repeat the same command in that directory after
-an interruption. Only one supervisor can use the
-project at a time. No run ID or resume flag is needed.
+in its parent folder. [Reopen or resume](#reopen-or-resume) in the same
+folder. Only one supervisor can use the project at a time. No run ID or
+resume flag is needed.
 
 | Path | Purpose |
 |---|---|
@@ -37,17 +38,17 @@ the working copy against its source. The model chooses what to read and
 can write Bash and Python scripts. The configured Chat Completions server
 must be permitted to receive data from **anywhere in the image**.
 
-Check the [private model settings](settings.md) and run from the project root.
+Check the [private settings](settings.md) and run from the project root.
 
 ```sh
 khadga check-settings
 khadga
 ```
 
-By default Khadga discovers available system tools inside the sandbox.
-For a dedicated tool kit, start with `khadga -kit /absolute/path/to/trusted/tools`.
-Keep the kit outside the project. See [host setup](host-setup.md) for
-installation and sandbox checks.
+Khadga checks system tools and any kit configured in
+[`sandbox.kit`](settings.md#forensic-tool-kit). To override the kit, run
+`khadga -kit /absolute/path/to/trusted/tools`. Keep the kit outside the
+project. See [host setup](host-setup.md) for installation and sandbox checks.
 
 Blind triage starts with a [target survey](../skills/dfir-investigation/steps/targets.md).
 The model gets the anonymous image path, available tools, command limits
@@ -222,16 +223,30 @@ To practice the reporting process on generated records, use the separate
 [full report exercise](#full-report-exercise). It cannot process this
 investigation.
 
-**After an interruption**, repeat the same triage command in the same
-project. You may rotate `model.token` in the private settings file. Leave
-the image, tool kit, other settings, compiled skills, exports and review
-files unchanged. Khadga
-can restore a missing status view from its checkpoint. A conflicting
-edit to `case/progress.md` stops recovery. A disconnected model request
-can be retried. If a command left an export
-without a saved receipt, preserve the project for inspection. Repeating
-the command could duplicate a write in `/work`. Use a fresh project for a
-changed skill or checkpoint format.
+### Reopen or resume
+
+**Completed investigation.** Run `khadga` in the project folder. It
+verifies the saved checkpoint, draft, inventory, exports, reviews and
+chat, then shows the draft location. This needs no settings, brief or
+model connection. It does not recheck the source image or current tools.
+A stopped investigation stays stopped and shows the reason.
+
+**Interrupted investigation.** Repeat the original command in the
+original project. Keep the image, brief, skills, settings and tools
+unchanged. You may rotate `model.token`. If tools change, Khadga reports
+the old and new counts and lists added or missing commands. Even with
+the same names, a changed kit path or file fingerprint prevents resume.
+Restore the original tools and select the same kit with `sandbox.kit` or
+`-kit DIR`. For a system-only run, omit both.
+
+Khadga can restore a missing `case/progress.md` from its checkpoint.
+Conflicting edits stop recovery. If a command left an export without
+a saved receipt, preserve it for inspection. Repeating the command
+could duplicate a write in `/work`.
+
+**To investigate again**, preserve the original project and start in a
+new folder with a verified image copy in `evidence/`. Do the same for
+changed skills or a new checkpoint format.
 
 ## Offline practice
 
@@ -529,9 +544,11 @@ replaying old turns. Errors and gateway warnings go to stderr.
 Before the first model request, Khadga reads the image in a read-only
 sandbox to compute its SHA-256 digest. During a long read, stdout shows
 the MiB hashed, total MiB and percentage for the current file about every
-five seconds as data arrives. Khadga then checks the available tools.
-It repeats these checks on resume and before saving a draft. Startup
-messages stay out of the model conversation and `chat.jsonl`.
+five seconds as data arrives. Khadga then prints the names of the tools
+that passed its sandbox checks. The model receives the same list. Bash
+can also run other installed commands. Khadga repeats the checks on
+resume and before saving a draft. Startup messages stay out of the model
+conversation and `chat.jsonl`.
 
 `khadga assess` prints JSON metrics on stdout and the private assessment
 directory and live chat on stderr. Both streams can contain case data.

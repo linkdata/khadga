@@ -31,16 +31,18 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 
 For [one raw disk or memory image](go-assessment.md#blind-disk-and-memory-triage),
 Khadga probes [known commands](../internal/assessment/triage_command.go)
-in the same environment used for analysis. Passing a startup check does
-not guarantee support for a filesystem or plugin. The model can call
-listed programs directly, run `python3 -c`, or use `bash -c` with any
+in the same environment used for analysis. It prints the commands that
+passed at startup and gives the same list to the model. A successful
+probe does not guarantee support for a filesystem or plugin. The model
+can call listed programs directly, run `python3 -c`, or use `bash -c` with any
 installed utility on the sandbox's `PATH`. Bash enables `pipefail` by
 default. In the shell, `python` resolves to `python3` when available.
 Never execute code recovered from evidence.
 
-The optional `-kit DIR` must be a dedicated trusted directory outside
-the project. Keep credentials, private configuration and case data out
-of it. Khadga mounts these components read-only when present.
+The optional [`sandbox.kit`](settings.md#forensic-tool-kit) setting selects
+a dedicated trusted directory outside the project. `-kit DIR` overrides
+that path. Keep credentials, private configuration and case data out of
+the kit. Khadga mounts these components read-only when present.
 
 | Under `DIR` | Available in the worker |
 |---|---|
@@ -58,9 +60,12 @@ the host Python at `/usr/bin/python3` or a dedicated kit runtime at
 `ksrc_build.py`, `isf_merge.py` and `check_candidate.py`, see
 `$ISF_TOOLS/scripts/GUIDE.md` inside the worker when installed.
 
-Discovery fingerprints the named tools and mounted kit, including sources.
-Keep the host environment stable too. The fingerprint cannot cover every
-OS dependency or command invoked by a script.
+The checkpoint stores command names and a fingerprint of the tools and
+mounted kit, including sources. An interrupted investigation requires
+the same effective kit path and fingerprint. Khadga reports added or
+missing commands and flags fingerprint changes even when names match.
+Keep the host environment stable too. The fingerprint cannot cover
+every OS dependency or command invoked by a script.
 
 ### Triage commands and exports
 
@@ -187,11 +192,14 @@ for omissions. The private chat retains complete replies. Investigation
 has no cumulative turn, session or time limit.
 
 The checkpoint records request reservations, command intents and results.
-Restart verifies the project, chat, exports and reviews, then continues
-the pending action. It can repair an interrupted chat append or status
-update and restore missing committed review files. Conflicting edits
-require inspection. Protect the project directory. Checksums alone cannot
-authenticate a checkpoint against someone able to replace the entire record.
+An interrupted run verifies the original project and inputs before
+continuing the pending action. A completed or stopped run verifies the
+saved files locally without loading settings, rechecking evidence or
+tools, or calling the model. Both paths can repair an interrupted chat
+append or status update and restore missing committed review files.
+Conflicting edits require inspection. Protect the project directory.
+Checksums alone cannot authenticate a checkpoint against someone able
+to replace the entire record.
 
 ### Explicit review requests
 

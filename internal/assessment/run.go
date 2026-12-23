@@ -56,16 +56,17 @@ type run struct {
 }
 
 type Options struct {
-	FullReport bool
-	Triage     bool
-	Brief      string
-	Kit        string
-	Exports    []string
-	Gateway    bool
-	Token      string
-	Chat       bool
-	Monitor    io.Writer
-	Resume     bool
+	// Defer local configuration until a project needs an active investigation.
+	LoadSettings func() (settings.Settings, string, error)
+	FullReport   bool
+	Triage       bool
+	Brief        string
+	Exports      []string
+	Gateway      bool
+	Token        string
+	Chat         bool
+	Monitor      io.Writer
+	Resume       bool
 }
 
 func (opt Options) checkGateway(model settings.Model) error {

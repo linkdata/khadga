@@ -66,7 +66,9 @@ func run(args []string) int {
 		usage = "usage: khadga check-settings"
 		guide = `Validate ~/.config/khadga/khadga.json without contacting the model.
 Set model.host, model.port and model.id. Supply model.token for bearer
-authentication or set model.auth to "none". Keep the file private (chmod 600).`
+authentication or set model.auth to "none". Keep the file private (chmod 600).
+For an optional tool kit, set sandbox.kit to its absolute path. This command
+checks the path syntax. Investigation startup checks the installed tools.`
 	case "synthetic":
 		usage = `usage: khadga synthetic [-settings] [-no-case-deadline] [-omit] [-keep]
        khadga synthetic [-settings] [-no-case-deadline] -resume DIR`

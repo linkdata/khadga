@@ -1,9 +1,10 @@
 # Local settings
 
-Running `khadga` starts or resumes an investigation using the configured
-Chat Completions model. Choose a server and any reviewer authorized to
-receive case data. [Offline practice](go-assessment.md#offline-practice)
-and `khadga synthetic` need no configuration.
+Starting or resuming an investigation uses the configured Chat Completions
+model. Choose a server and any reviewer authorized to receive case data.
+Verifying a [completed investigation](go-assessment.md#reopen-or-resume),
+[offline practice](go-assessment.md#offline-practice) and `khadga synthetic`
+need no configuration.
 
 Create `~/.config/khadga/khadga.json` outside the checkout and all projects.
 Use a private editor and restrict access **before** entering a real token.
@@ -16,6 +17,7 @@ chmod 600 ~/.config/khadga/khadga.json
 ```
 
 Use the following example with your own host, port, model ID and token.
+Replace `sandbox.kit` with your tool kit path or omit it for system tools only.
 The token is stored in plaintext. Keep the file and any backups private.
 Run `khadga check-settings` to validate it locally without contacting the
 model. For a keyless server, see [connection and authentication](#connection-and-authentication).
@@ -39,6 +41,7 @@ model. For a keyless server, see [connection and authentication](#connection-and
     "handoff_percent": 50
   },
   "sandbox": {
+    "kit": "/opt/khadga-kit",
     "read_only_mounts": []
   }
 }
@@ -66,6 +69,21 @@ guides follow-up. The analyst pursues material questions while useful
 checks remain. Live triage has no revision count. The
 [generated report exercise](go-assessment.md#full-report-exercise)
 has its own fixed correction limit.
+
+### Forensic tool kit
+
+Set `sandbox.kit` to the absolute path of a dedicated, trusted
+[tool kit](host-setup.md#3-add-forensic-tools-for-triage) outside the
+project. Use the [kit root](development.md#triage-tools) without a
+trailing slash or `..` components. Khadga uses the path literally, so
+expand `~` or `$HOME` before pasting it into JSON.
+
+New and resumed investigations mount the configured tools read-only
+alongside system tools. Use `khadga -kit /absolute/path/to/another-kit`
+to override the setting for that invocation. Resume with the same kit
+path and contents.
+`khadga check-settings` validates the path syntax. At startup Khadga
+tests the tools in the sandbox and lists the commands that passed.
 
 ### Triage context windows
 
@@ -162,9 +180,10 @@ out of the host field. Run `khadga check-settings`, then use
 **HTTP exposes all prompts, evidence records, replies and any bearer token
 to anyone who can read traffic along the route.** Use HTTPS for sensitive data.
 
-The supervisor reads the file once at startup for investigations and
-exercises using `-gateway`. Use a regular file owned by the account running
-Khadga, with one link and no group or other permissions. It accepts a
+The supervisor reads the file once when starting or resuming an
+investigation. Exercises with `-gateway` also read it. Use a regular file
+owned by the account running Khadga, with one link and no group or other
+permissions. Khadga accepts a
 single JSON object up to 1 MiB and rejects duplicate or unknown fields,
 `null` and trailing data. The path from the home directory to `khadga.json`
 must contain no symlinks. Field names are case-sensitive. Values stay

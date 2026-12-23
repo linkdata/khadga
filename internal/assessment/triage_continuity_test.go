@@ -138,7 +138,7 @@ func (x *triageTrial) closeAfter(requests ...int) {
 }
 
 func (x *triageTrial) execute(ctx context.Context, cfg sandbox.Config) error {
-	if cfg.Socket != "" || cfg.Image != "private-name.img" || cfg.Kit != "" {
+	if cfg.Socket != "" || cfg.Image != "private-name.img" || cfg.Kit != x.cfg.Sandbox.Kit {
 		x.t.Fatal("unexpected worker access")
 	}
 	if slices.Equal(cfg.Args, []string{"triage-tools"}) {
@@ -208,11 +208,17 @@ func (x *triageTrial) draft(wantRequests, wantCommands int) Metrics {
 	return m
 }
 
-func (x *triageTrial) reject() {
+func (x *triageTrial) reject(want ...string) {
 	x.t.Helper()
 	n, c := len(x.requests()), len(x.executed)
-	if m, err := x.run(); err == nil || m.Outcome != "INCOMPLETE" || len(x.requests()) != n || len(x.executed) != c {
+	m, err := x.run()
+	if err == nil || m.Outcome != "INCOMPLETE" || len(x.requests()) != n || len(x.executed) != c {
 		x.t.Fatalf("unexpected restart %s: %v", m.Outcome, err)
+	}
+	for _, s := range want {
+		if !strings.Contains(err.Error(), s) {
+			x.t.Fatalf("missing %q in diagnostic: %v", s, err)
+		}
 	}
 }
 
@@ -359,7 +365,7 @@ func TestTriageRecovery(t *testing.T) {
 
 func TestTriageRestartConflicts(t *testing.T) {
 	for _, what := range []string{
-		"image", "export", "missing", "symlink", "extra", "copied", "changed tool", "effort", "model",
+		"image", "export", "missing", "symlink", "extra", "copied", "changed tool", "kit path", "effort", "model",
 		"endpoint", "protocol", "turns", "lock", "state", "chat", "unreceipted", "empty export", "altered note", "work",
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -388,17 +394,19 @@ func TestTriageRestartConflicts(t *testing.T) {
 				old := x.dir
 				x.dir = t.TempDir()
 				err = os.CopyFS(x.dir, os.DirFS(old))
-				for _, p := range []string{"case", "case/exports", ".khadga", ".khadga/run.json", ".khadga/chat.jsonl", ".khadga/metrics.json"} {
+				for _, p := range []string{"case", "case/exports", "case/reviews", ".khadga", ".khadga/work", ".khadga/run.json", ".khadga/chat.jsonl", ".khadga/metrics.json"} {
 					if err == nil {
-						mode := os.FileMode(0600)
-						if p == ".khadga" || p == "case" || p == "case/exports" {
-							mode = 0700
+						mode := os.FileMode(0700)
+						if strings.HasSuffix(p, ".json") || strings.HasSuffix(p, ".jsonl") {
+							mode = 0600
 						}
 						err = os.Chmod(filepath.Join(x.dir, p), mode)
 					}
 				}
 			case "changed tool":
 				x.toolID = hash("changed")
+			case "kit path":
+				x.cfg.Sandbox.Kit = "/opt/another-kit"
 			case "effort":
 				x.cfg.Model.ReasoningEffort = ""
 			case "model":
@@ -420,7 +428,7 @@ func TestTriageRestartConflicts(t *testing.T) {
 				err = os.Remove(filepath.Join(x.dir, ".khadga/run.json"))
 			case "work":
 				path := filepath.Join(x.dir, ".khadga/work")
-				if err = os.Rename(path, path+".old"); err == nil {
+				if err = os.Rename(path, filepath.Join(x.dir, "old-work")); err == nil {
 					err = os.Mkdir(path, 0700)
 				}
 			case "altered note":
@@ -438,9 +446,69 @@ func TestTriageRestartConflicts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			x.reject()
+			switch what {
+			case "changed tool":
+				x.reject("command names match", "file has changed", "original system tools", "new project")
+			case "kit path":
+				x.reject("kit path changed", "omit sandbox.kit", "without -kit")
+			case "image":
+				x.reject("evidence/", "original image", "new project")
+			case "model", "endpoint", "effort":
+				x.reject("model settings changed", "khadga.json", "new project")
+			case "turns":
+				x.reject("limits changed", "khadga.json")
+			case "copied", "work":
+				x.reject("original project folder")
+			case "chat":
+				x.reject(".khadga/chat.jsonl", "Restore")
+			default:
+				x.reject()
+			}
 		})
 	}
+}
+
+func TestTriageToolChanges(t *testing.T) {
+	x := newTriageTrial(t)
+	x.cfg.Sandbox.Kit = "/opt/original-kit"
+	x.cut("tool run", 0)
+	before := readProject(t, x.dir, ".khadga/run.json")
+	x.cfg.Sandbox.Kit = "/opt/different-kit"
+	x.ops.execute = func(ctx context.Context, cfg sandbox.Config) error {
+		if !slices.Equal(cfg.Args, []string{"triage-tools"}) {
+			t.Fatal("executed a command before verifying tools")
+		}
+		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"bash", "cat"}, SHA256: hash("new")})
+	}
+	x.reject("at start: 1", "Available now: 2", "Added: bash, cat", "Removed: od", "kit path changed", "-kit DIR", "new project")
+	if readProject(t, x.dir, ".khadga/run.json") != before {
+		t.Fatal("changed tools rewrote the checkpoint")
+	}
+	x.ops.execute = x.execute
+	x.cfg.Sandbox.Kit = "/opt/original-kit"
+	x.draft(4, 2)
+}
+
+func TestTriageCompletedIntegrity(t *testing.T) {
+	x := newTriageTrial(t)
+	x.draft(4, 2)
+	x.opts.Brief = "missing.md"
+	x.cfg.Sandbox.Kit = "/opt/other-kit"
+	x.opts.LoadSettings = func() (settings.Settings, string, error) {
+		t.Fatal("completed run tried to load settings")
+		return settings.Settings{}, "", nil
+	}
+	x.ops.inspect, x.ops.execute = nil, nil
+	x.live.Reset()
+	x.draft(4, 2)
+	if !strings.Contains(x.live.String(), "already complete") || strings.Contains(x.live.String(), "Hashing evidence/") {
+		t.Fatal("expected saved result without live inputs")
+	}
+	path := filepath.Join(x.dir, "case/exports/turn-001.out")
+	if err := os.WriteFile(path, []byte(" 00\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x.reject("case/exports/turn-001.out", "restore")
 }
 
 func TestTriagePlainDraft(t *testing.T) {
@@ -609,6 +677,20 @@ func TestTriageLongInvestigation(t *testing.T) {
 				t.Fatal("wrong resumption read")
 			}
 		})
+	}
+}
+
+func TestTriageConfiguredKit(t *testing.T) {
+	x := newTriageTrial(t)
+	x.cfg.Sandbox.Kit = "/opt/private-kit"
+	x.draft(4, 2)
+	if strings.Count(x.live.String(), "Available tools (1) · od\n") != 1 {
+		t.Fatal("expected discovered programs once at startup")
+	}
+	for _, text := range append(x.requests(), x.live.String(), readProject(t, x.dir, ".khadga/chat.jsonl")) {
+		if strings.Contains(text, x.cfg.Sandbox.Kit) {
+			t.Fatal("host kit path leaked")
+		}
 	}
 }
 

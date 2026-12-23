@@ -8,7 +8,9 @@ tools in a sandbox and writes a draft for an examiner to verify.
 [Prepare the host](docs/host-setup.md) and run `khadga synthetic` to test
 the sandbox offline. Configure a [Chat Completions model](docs/settings.md)
 in `~/.config/khadga/khadga.json`, including `model.token` for bearer
-authentication. Run `khadga check-settings` to validate the private file.
+authentication. If you installed a forensic tool kit, set
+[`sandbox.kit`](docs/settings.md#forensic-tool-kit) to its absolute path.
+Run `khadga check-settings` to validate the private file.
 
 **Starting an investigation allows the configured model and reviewer to
 receive data from anywhere in the image.** Use only approved servers.
@@ -30,19 +32,22 @@ Repeat the same command in the same folder after an interruption. Keep
 the image, settings, tools and project files intact. For a directed
 investigation, put questions in `questions.md` alongside `evidence/` and
 start with `khadga -brief questions.md`. Otherwise the investigation starts
-blind. Use `khadga -h` for options, including the optional tool kit.
+blind. Use `khadga -kit DIR` to override the configured kit or `khadga -h`
+for help.
 
 ## Follow and verify
 
-- At startup Khadga hashes the image and checks the sandbox tools. Long
-  reads show bytes processed and a percentage. On resume Khadga also
-  verifies the saved work before it continues.
+- When starting or resuming, Khadga hashes the image and lists the
+  tools available in the sandbox. Check that the tools you need appear.
 - Watch the live chat on stdout or read `.khadga/chat.jsonl` later.
   Keep both private. JSON metrics are in `.khadga/metrics.json`.
 - Follow `case/progress.md`. To request an interim report, run
   `touch .khadga/report-now` from another terminal in the project folder.
 - At `TRIAGE_DRAFT`, check `case/triage.md` against the evidence and read
   any critiques in `case/reviews/`. Only the examiner can authorize release.
+- Run `khadga` again in a completed project to verify the saved files and
+  locate the draft offline. To investigate again, preserve the original
+  project and start in a new folder with a verified image copy.
 
 For offline text checks and generated images, use
 [`khadga practice`](docs/go-assessment.md#offline-practice).

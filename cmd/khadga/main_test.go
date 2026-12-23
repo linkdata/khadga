@@ -31,6 +31,8 @@ func TestHelp(t *testing.T) {
 		want string
 	}{
 		{[]string{"-h"}, "evidence/"},
+		{[]string{"-h"}, "override sandbox.kit"},
+		{[]string{"-h"}, "Startup lists the tools"},
 		{[]string{"--help"}, "khadga [-brief FILE] [-kit DIR]"},
 		{[]string{"help"}, "stdout"},
 		{[]string{"-brief", "questions.md", "-help"}, "resume"},
@@ -38,6 +40,7 @@ func TestHelp(t *testing.T) {
 		{[]string{"assess", "-h"}, "khadga assess -export FILE"},
 		{[]string{"synthetic", "--help"}, "sandbox"},
 		{[]string{"check-settings", "-h"}, "khadga.json"},
+		{[]string{"check-settings", "-h"}, "sandbox.kit"},
 	} {
 		out, diagnostics := cliOutput(t, tt.args...)
 		if !strings.Contains(out, tt.want) || strings.Count(out, "usage:") != 1 || diagnostics != "" {
@@ -182,12 +185,16 @@ func TestProjectOptions(t *testing.T) {
 	for _, args := range [][]string{
 		{"-chat"}, {"-resume", "."}, {"-report"}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
 		{"-triage", "-gateway", "-chat"}, {"-gateway"}, {"-brief="}, {"-kit="},
-		{"practice", "-brief", "questions.md"}, {"practice", "-kit", "tools"}, {"practice", "-chat"},
+		{"practice", "-brief", "questions.md"}, {"practice", "-kit", "/tools"}, {"practice", "-chat"},
+		{"assess", "-report", "-kit", "/tools"},
 		{"assess", "-resume", ".", "-review-collection", "-gateway", "-chat"},
 	} {
 		if err := assess(args); err == nil || !strings.Contains(err.Error(), "usage:") {
 			t.Fatalf("accepted project arguments %v: %v", args, err)
 		}
+	}
+	if err := assess([]string{"-kit", "relative"}); err == nil || !strings.Contains(err.Error(), "-kit requires") {
+		t.Fatalf("expected kit path error: %v", err)
 	}
 	if err := assess(nil); err == nil || !strings.Contains(err.Error(), "~/.config/khadga/khadga.json") || !strings.Contains(err.Error(), "check-settings") {
 		t.Fatalf("expected setup instructions: %v", err)

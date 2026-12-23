@@ -274,7 +274,7 @@ func (r *triageRun) command(e entry) (triageRequest, error) {
 			return q, fmt.Errorf("one argument exceeds %d bytes, split the write or script into smaller calls", limit-1)
 		}
 	}
-	if !slices.Contains(r.tools, q.Program) {
+	if !slices.Contains(r.Programs, q.Program) {
 		return q, errors.New("unavailable program")
 	}
 	if _, err := regexp.Compile(q.Match); err != nil {

@@ -18,11 +18,22 @@ func TestSandboxBareInvestigation(t *testing.T) {
 	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
 		t.Skip("requires Linux namespaces")
 	}
-	t.Run("keyless", func(t *testing.T) { bareInvestigation(t, false) })
-	t.Run("bearer", func(t *testing.T) { bareInvestigation(t, true) })
+	t.Run("keyless", func(t *testing.T) { bareInvestigation(t, false, "") })
+	t.Run("bearer", func(t *testing.T) { bareInvestigation(t, true, "") })
+	t.Run("configured kit", func(t *testing.T) {
+		kit := t.TempDir()
+		bin := filepath.Join(kit, "linux-isf/bin")
+		if err := os.MkdirAll(bin, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(bin, "dwarf2json"), []byte("#!/bin/sh\nexit 0\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		bareInvestigation(t, false, kit)
+	})
 }
 
-func bareInvestigation(t *testing.T, bearer bool) {
+func bareInvestigation(t *testing.T, bearer bool, kit string) {
 	t.Chdir(t.TempDir())
 	t.Setenv("HOME", t.TempDir())
 	if err := os.Mkdir("evidence", 0700); err != nil {
@@ -68,55 +79,113 @@ func bareInvestigation(t *testing.T, bearer bool) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	configure := func(auth string) {
-		cfg := fmt.Sprintf(`{"model":{"scheme":"http",%s,"host":%q,"port":%d,"id":"test-analyst"}}`, auth, addr.Addr().String(), addr.Port())
+	configure := func(auth, dir string) {
+		var sandbox string
+		if dir != "" {
+			sandbox = fmt.Sprintf(`,"sandbox":{"kit":%q}`, dir)
+		}
+		cfg := fmt.Sprintf(`{"model":{"scheme":"http",%s,"host":%q,"port":%d,"id":"test-analyst"}%s}`, auth, addr.Addr().String(), addr.Port(), sandbox)
 		if err := os.WriteFile(path, []byte(cfg), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	if bearer {
-		configure(`"token":"fixture-first"`)
+		configure(`"token":"fixture-first"`, kit)
 	} else {
-		configure(`"auth":"none"`)
+		configure(`"auth":"none"`, kit)
 	}
 
 	first, err := exec.Command(os.Args[0], "khadga").CombinedOutput()
-	if err == nil || requests.Load() != 2 || !strings.Contains(string(first), survey) {
+	if err == nil || requests.Load() != 2 || !strings.Contains(string(first), survey) ||
+		!strings.Contains(string(first), "investigation interrupted") || !strings.Contains(string(first), "same khadga command") {
 		t.Fatalf("expected interruption after survey, got %q, %v", first, err)
 	}
 	startup := string(first)
-	for _, step := range []string{"Starting a new investigation", "Hashing evidence/", "Hashed 3 bytes", "Checking forensic tools", "Preparing the model connection", survey} {
+	for _, step := range []string{"Starting a new investigation", "Hashing evidence/", "Hashed 3 bytes", "Checking forensic tools", "Available tools (", "Preparing the model connection", survey} {
 		var ok bool
 		if _, startup, ok = strings.Cut(startup, step); !ok {
 			t.Fatalf("missing or out-of-order startup step %q", step)
 		}
 	}
+	var resume []string
 	if bearer {
-		configure(`"token":"fixture-rotated"`)
+		configure(`"token":"fixture-rotated"`, kit)
 	}
-	out, diagnostics := cliOutput(t)
-	if !strings.Contains(out, "Loading the saved investigation") || !strings.Contains(out, "Verifying the saved inventory") ||
+	if kit != "" {
+		_, tools, _ := strings.Cut(string(first), "Available tools (")
+		line, _, _ := strings.Cut(tools, "\n")
+		if !strings.Contains(line, "dwarf2json") {
+			t.Fatalf("configured tool missing from %q", line)
+		}
+		// The override must win over the new default, including for resume identity.
+		configure(`"auth":"none"`, t.TempDir())
+		failed, err := exec.Command(os.Args[0], "khadga").CombinedOutput()
+		msg := strings.ToLower(string(failed))
+		if err == nil || requests.Load() != 2 || !strings.Contains(msg, "no tool installation found") ||
+			!strings.Contains(msg, "new project") || !(strings.Contains(msg, "sandbox.kit") || strings.Contains(msg, "-kit")) {
+			t.Fatalf("expected kit recovery instructions before model access, got %q", failed)
+		}
+		resume = []string{"-kit", kit}
+	}
+	out, diagnostics := cliOutput(t, resume...)
+	if !strings.Contains(strings.ToLower(out), "interrupted") || !strings.Contains(out, "Verifying the saved inventory") ||
+		strings.Count(out, "Available tools (") != 1 ||
 		!strings.Contains(out, "Rechecking evidence and tools") || strings.Contains(out, "Starting a new investigation") {
 		t.Fatal("expected progress on resume and final verification")
 	}
 	if !strings.Contains(out, draft) || !strings.HasSuffix(out, "\nTRIAGE_DRAFT\n") || requests.Load() != 3 {
 		t.Fatalf("expected resume without repeating survey, got %q", out)
 	}
-	if data, err := os.ReadFile("case/triage.md"); err != nil || !strings.Contains(string(data), draft) {
+	const report = "case/triage.md"
+	if data, err := os.ReadFile(report); err != nil || !strings.Contains(string(data), draft) {
 		t.Fatalf("missing draft: %q, %v", data, err)
 	}
 	if strings.Contains(string(first)+out+diagnostics, "fixture-") {
 		t.Fatal("credential in CLI output")
 	}
+	saved := make(map[string]string)
 	for _, name := range []string{"chat.jsonl", "metrics.json", "run.json"} {
-		if data, err := os.ReadFile(filepath.Join(".khadga", name)); err != nil ||
-			strings.Contains(string(data), "fixture-") || strings.Contains(string(data), "Hashing evidence/") {
+		data, err := os.ReadFile(filepath.Join(".khadga", name))
+		if err != nil || strings.Contains(string(data), "fixture-") || strings.Contains(string(data), "Hashing evidence/") {
 			t.Fatalf("missing %s or leaked credential or startup text", name)
 		}
+		saved[name] = string(data)
+	}
+
+	// Reviewing a completed project needs neither the original settings nor the image.
+	t.Setenv("HOME", t.TempDir())
+	if err := os.Rename("evidence", filepath.Join(t.TempDir(), "evidence")); err != nil {
+		t.Fatal(err)
 	}
 	out, _ = cliOutput(t)
 	if requests.Load() != 3 || strings.Contains(out, draft) || !strings.HasSuffix(out, "\nTRIAGE_DRAFT\n") ||
-		!strings.Contains(out, "Verified the completed investigation") || strings.Contains(out, "Preparing the model connection") {
-		t.Fatalf("completed project should resume without new turns, got %q", out)
+		!strings.Contains(out, "already complete") || !strings.Contains(out, report) || !strings.Contains(out, "new project") ||
+		strings.Contains(out, "Hashing evidence/") || strings.Contains(out, "Checking forensic tools") || strings.Contains(out, "Preparing the model connection") {
+		t.Fatalf("expected report location and new project instructions without running the investigation, got %q", out)
+	}
+	if err := os.Remove(report); err != nil {
+		t.Fatal(err)
+	}
+	for _, contents := range []string{"", "edited"} {
+		if contents != "" {
+			if err := os.WriteFile(report, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		failed, err := exec.Command(os.Args[0], "khadga").CombinedOutput()
+		msg := strings.ToLower(string(failed))
+		if err == nil || requests.Load() != 3 || !strings.Contains(msg, report) || !strings.Contains(msg, "restore") ||
+			strings.Contains(msg, "incomplete") {
+			t.Fatalf("expected report recovery instructions, got %q", failed)
+		}
+		data, err := os.ReadFile(report)
+		if (contents == "" && !os.IsNotExist(err)) || (contents != "" && (err != nil || string(data) != contents)) {
+			t.Fatal("overwrote or recreated the report")
+		}
+	}
+	for name, before := range saved {
+		if data, err := os.ReadFile(filepath.Join(".khadga", name)); err != nil || string(data) != before {
+			t.Fatalf("completed project check changed %s", name)
+		}
 	}
 }

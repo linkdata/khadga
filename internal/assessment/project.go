@@ -210,9 +210,6 @@ func runProject(ctx context.Context, project string, cfg settings.Settings, opt 
 	if opt.Resume || len(opt.Exports) != 0 || opt.FullReport || opt.Brief != "" && !opt.Triage {
 		return s.Metrics, errors.New("invalid project options")
 	}
-	if err := opt.checkGateway(cfg.Model); err != nil {
-		return s.Metrics, err
-	}
 	abs, err := filepath.Abs(project)
 	if err != nil {
 		return s.Metrics, err
@@ -223,21 +220,12 @@ func runProject(ctx context.Context, project string, cfg settings.Settings, opt 
 	}
 	defer dir.Close()
 	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return s.Metrics, fmt.Errorf("project is busy: %w. Wait for the other process to finish before retrying", err)
+		}
 		return s.Metrics, fmt.Errorf("lock project: %w", err)
 	}
 	s.project, s.projectDir = abs, dir
-	ev, err := localfile.OpenAt(dir, "evidence", syscall.O_DIRECTORY)
-	if err != nil {
-		return s.Metrics, fmt.Errorf("expected evidence/ in the project directory: %w", err)
-	}
-	_, err = ev.Readdirnames(1)
-	ev.Close()
-	if err == io.EOF {
-		return s.Metrics, errors.New("evidence/ is empty")
-	}
-	if err != nil {
-		return s.Metrics, err
-	}
 	root := filepath.Join(abs, ".khadga")
 	if _, err := os.Lstat(root); err == nil {
 		opt.Resume = true
@@ -247,12 +235,18 @@ func runProject(ctx context.Context, project string, cfg settings.Settings, opt 
 	if !opt.Resume {
 		for _, name := range []string{"case", "report"} {
 			if _, err := os.Lstat(filepath.Join(abs, name)); !errors.Is(err, os.ErrNotExist) {
-				return s.Metrics, fmt.Errorf("project conflict: %s already exists or is inaccessible", name)
+				return s.Metrics, fmt.Errorf("project conflict: %s already exists or is inaccessible. Preserve this folder and start in a new project with its own evidence/", name)
 			}
 		}
 	}
 	if opt.Triage {
 		return s.triage(ctx, cfg, opt, ops)
+	}
+	if err := opt.checkGateway(cfg.Model); err != nil {
+		return s.Metrics, err
+	}
+	if err := checkEvidenceDir(dir); err != nil {
+		return s.Metrics, err
 	}
 	s.Guidance, err = readGuidance(dir)
 	if err != nil {
@@ -269,6 +263,19 @@ func runProject(ctx context.Context, project string, cfg settings.Settings, opt 
 		m.Outcome, m.ReviewedSHA256 = "INCOMPLETE", ""
 	}
 	return m, err
+}
+
+func checkEvidenceDir(dir *os.File) error {
+	ev, err := localfile.OpenAt(dir, "evidence", syscall.O_DIRECTORY)
+	if err != nil {
+		return fmt.Errorf("expected evidence/ in the project directory: %w", err)
+	}
+	_, err = ev.Readdirnames(1)
+	ev.Close()
+	if err == io.EOF {
+		return errors.New("evidence/ is empty")
+	}
+	return err
 }
 
 func (s *run) initProject(ctx context.Context, turns int) error {

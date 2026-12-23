@@ -55,6 +55,7 @@ type Settings struct {
 	Model   Model  `json:"model"`
 	Limits  Limits `json:"limits"`
 	Sandbox struct {
+		Kit            string   `json:"kit,omitempty"`
 		ReadOnlyMounts []string `json:"read_only_mounts"`
 	} `json:"sandbox"`
 }
@@ -245,6 +246,11 @@ func validateSelection(prefix, id, effort string, contextTokens int) error {
 	return nil
 }
 
+// ValidMountPath requires a clean absolute path below root.
+func ValidMountPath(path string) bool {
+	return filepath.IsAbs(path) && path != "/" && filepath.Clean(path) == path && !strings.ContainsRune(path, 0)
+}
+
 func (s Settings) validate(path string) error {
 	if err := s.Model.validateServer(); err != nil {
 		return err
@@ -268,12 +274,14 @@ func (s Settings) validate(path string) error {
 		return errors.New("limits.turns: expected a positive integer")
 	case s.Limits.HandoffPercent < 1 || s.Limits.HandoffPercent > 99:
 		return errors.New("limits.handoff_percent: expected 1 to 99")
+	case s.Sandbox.Kit != "" && !ValidMountPath(s.Sandbox.Kit):
+		return errors.New("sandbox.kit: expected a clean absolute path to a dedicated tool kit directory")
 	}
 	for i, mount := range s.Sandbox.ReadOnlyMounts {
-		if !filepath.IsAbs(mount) || filepath.Clean(mount) != mount || strings.ContainsRune(mount, 0) {
-			return fmt.Errorf("sandbox.read_only_mounts[%d]: expected a clean absolute path", i)
+		if !ValidMountPath(mount) {
+			return fmt.Errorf("sandbox.read_only_mounts[%d]: expected a clean absolute path below root", i)
 		}
-		if mount == "/" || path == mount || strings.HasPrefix(path, mount+"/") {
+		if path == mount || strings.HasPrefix(path, mount+"/") {
 			return fmt.Errorf("sandbox.read_only_mounts[%d]: would expose khadga.json", i)
 		}
 	}

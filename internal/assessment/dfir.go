@@ -55,7 +55,7 @@ func (r *triageRun) basePrompt() string {
 	}
 	return fmt.Sprintf("Evidence image: %s\nPrograms for the run function: %s\n"+
 		"Each command has up to %d hours.\n\n%s",
-		sandbox.ImagePath, strings.Join(r.tools, ", "), limits.LongCommand/time.Hour, method)
+		sandbox.ImagePath, strings.Join(r.Programs, ", "), limits.LongCommand/time.Hour, method)
 }
 
 func (r *triageRun) seedChecklist() error {
