@@ -37,8 +37,9 @@ for help.
 
 ## Follow and verify
 
-- When starting or resuming, Khadga hashes the image and lists the
-  tools available in the sandbox. Check that the tools you need appear.
+- Before hashing the image, Khadga lists available and missing tools.
+  The count shows how many passed the sandbox checks out of those tested.
+  Check that the tools you need are available.
 - Watch the live chat on stdout or read `.khadga/chat.jsonl` later.
   Keep both private. JSON metrics are in `.khadga/metrics.json`.
 - Follow `case/progress.md`. To request an interim report, run

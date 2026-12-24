@@ -138,11 +138,17 @@ func (x *triageTrial) closeAfter(requests ...int) {
 }
 
 func (x *triageTrial) execute(ctx context.Context, cfg sandbox.Config) error {
-	if cfg.Socket != "" || cfg.Image != "private-name.img" || cfg.Kit != x.cfg.Sandbox.Kit {
+	if cfg.Socket != "" || cfg.Kit != x.cfg.Sandbox.Kit {
 		x.t.Fatal("unexpected worker access")
 	}
 	if slices.Equal(cfg.Args, []string{"triage-tools"}) {
+		if cfg.Image != "" {
+			x.t.Fatal("tool probe received evidence")
+		}
 		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"od"}, SHA256: x.toolID})
+	}
+	if cfg.Image != "private-name.img" {
+		x.t.Fatal("worker missing the expected image")
 	}
 	raw, err := io.ReadAll(cfg.Stdin)
 	c, decodeErr := decodeTriageCommand(raw)
@@ -468,6 +474,17 @@ func TestTriageRestartConflicts(t *testing.T) {
 	}
 }
 
+func (x *triageTrial) rejectBeforeHash(want ...string) {
+	x.t.Helper()
+	inspect := x.ops.inspect
+	defer func() { x.ops.inspect = inspect }()
+	x.ops.inspect = func(context.Context) (Inventory, error) {
+		x.t.Fatal("hashed evidence despite failed tool checks")
+		return Inventory{}, nil
+	}
+	x.reject(want...)
+}
+
 func TestTriageToolChanges(t *testing.T) {
 	x := newTriageTrial(t)
 	x.cfg.Sandbox.Kit = "/opt/original-kit"
@@ -480,7 +497,7 @@ func TestTriageToolChanges(t *testing.T) {
 		}
 		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"bash", "cat"}, SHA256: hash("new")})
 	}
-	x.reject("at start: 1", "Available now: 2", "Added: bash, cat", "Removed: od", "kit path changed", "-kit DIR", "new project")
+	x.rejectBeforeHash("at start: 1", fmt.Sprintf("Available now: 2/%d", len(triagePrograms)), "Added: bash, cat", "Removed: od", "kit path changed", "-kit DIR", "new project")
 	if readProject(t, x.dir, ".khadga/run.json") != before {
 		t.Fatal("changed tools rewrote the checkpoint")
 	}
@@ -684,7 +701,7 @@ func TestTriageConfiguredKit(t *testing.T) {
 	x := newTriageTrial(t)
 	x.cfg.Sandbox.Kit = "/opt/private-kit"
 	x.draft(4, 2)
-	if strings.Count(x.live.String(), "Available tools (1) · od\n") != 1 {
+	if strings.Count(x.live.String(), fmt.Sprintf("Available tools (1/%d) · od\n", len(triagePrograms))) != 1 {
 		t.Fatal("expected discovered programs once at startup")
 	}
 	for _, text := range append(x.requests(), x.live.String(), readProject(t, x.dir, ".khadga/chat.jsonl")) {
@@ -697,7 +714,12 @@ func TestTriageConfiguredKit(t *testing.T) {
 func TestTriageFailedSetup(t *testing.T) {
 	x := newTriageTrial(t)
 	x.toolID = ""
-	x.reject()
+	x.rejectBeforeHash("invalid forensic tool inventory")
+	x.ops.execute = func(ctx context.Context, cfg sandbox.Config) error {
+		return json.MarshalWrite(cfg.Stdout, triageDiscovery{SHA256: hash("")})
+	}
+	x.rejectBeforeHash(fmt.Sprintf("(0/%d)", len(triagePrograms)))
+	x.ops.execute = x.execute
 	if _, err := os.Lstat(filepath.Join(x.dir, ".khadga")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("failed setup left a broken project")
 	}

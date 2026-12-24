@@ -33,8 +33,9 @@ the draft location. For another investigation, use a new project folder.
 Set model.token for bearer authentication or model.auth to "none" for keyless
 access. Keep khadga.json private (chmod 600).
 Set sandbox.kit to the absolute path of a trusted forensic tool kit outside
-the project. Omit it for system tools only. Startup lists the tools that
-passed sandbox checks. Resume with the same kit and contents.
+the project. Omit it for system tools only. Startup lists the tools and
+shows how many passed sandbox checks before hashing the image. Resume
+with the same kit and contents.
 
 Running khadga allows case data to reach the configured models. Keep stdout
 private. Follow case/progress.md and review the draft in case/triage.md.

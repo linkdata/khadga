@@ -82,6 +82,10 @@ func (a Activity) Allows(rel string) bool {
 	return false
 }
 
+func (cfg Config) toolProbe() bool {
+	return len(cfg.Args) == 1 && cfg.Args[0] == "triage-tools"
+}
+
 // mounts returns bubblewrap arguments and pinned descriptors for cmd.ExtraFiles
 // (starting at fd 3). The caller closes the descriptors after starting bwrap.
 func (cfg Config) mounts() (args []string, files []*os.File, err error) {
@@ -103,7 +107,12 @@ func (cfg Config) mounts() (args []string, files []*os.File, err error) {
 		}
 		args = append(args, "--dir", Project+"/case")
 	}
-	if cfg.Image != "" {
+	if cfg.toolProbe() {
+		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || cfg.Image != "" {
+			return nil, nil, fmt.Errorf("invalid forensic tool probe")
+		}
+		plan = nil // Probe the analysis environment without any project files.
+	} else if cfg.Image != "" {
 		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || !fs.ValidPath(cfg.Image) || cfg.Image == "." {
 			return nil, nil, fmt.Errorf("invalid isolated image mount")
 		}

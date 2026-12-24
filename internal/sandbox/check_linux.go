@@ -13,8 +13,21 @@ func SelfTest(a Activity, relay bool) error {
 	return selfTest(a, relay, false)
 }
 
-func ImageSelfTest() error {
-	return selfTest(Validate, false, true)
+func ImageSelfTest(probe bool) error {
+	if err := selfTest(Validate, false, true); err != nil {
+		return err
+	}
+	if probe {
+		if _, err := os.Lstat(Project + "/evidence"); !errors.Is(err, os.ErrNotExist) {
+			return errors.New("unexpected evidence in tool probe")
+		}
+		return nil
+	}
+	var stat syscall.Statfs_t
+	if syscall.Statfs(ImagePath, &stat) != nil || stat.Flags&1 == 0 {
+		return errors.New("expected read-only analysis input")
+	}
+	return nil
 }
 
 func selfTest(a Activity, relay, image bool) error {
@@ -31,10 +44,6 @@ func selfTest(a Activity, relay, image bool) error {
 			if syscall.Statfs(name, &stat) != nil || stat.Flags&1 != 0 {
 				return fmt.Errorf("missing writable directory at %s", name)
 			}
-		}
-		var stat syscall.Statfs_t
-		if syscall.Statfs(ImagePath, &stat) != nil || stat.Flags&1 == 0 {
-			return errors.New("expected read-only analysis input")
 		}
 	}
 	for _, path := range tmp {

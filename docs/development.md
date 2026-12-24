@@ -31,8 +31,9 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 
 For [one raw disk or memory image](go-assessment.md#blind-disk-and-memory-triage),
 Khadga probes [known commands](../internal/assessment/triage_command.go)
-in the same environment used for analysis. It prints the commands that
-passed at startup and gives the same list to the model. A successful
+in the analysis sandbox without mounting evidence or project files.
+Before hashing the image, it prints how many commands passed out of all
+those checked and gives the model the list of available commands. A successful
 probe does not guarantee support for a filesystem or plugin. The model
 can call listed programs directly, run `python3 -c`, or use `bash -c` with any
 installed utility on the sandbox's `PATH`. Bash enables `pipefail` by

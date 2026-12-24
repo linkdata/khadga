@@ -71,7 +71,7 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
 		"--ro-bind-fd", strconv.Itoa(2 + len(files)), "/khadga",
 	}
-	if cfg.Image != "" {
+	if cfg.Image != "" || cfg.toolProbe() {
 		filter, err := mountFilter()
 		if err != nil {
 			return err

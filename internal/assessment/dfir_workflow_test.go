@@ -1,7 +1,6 @@
 package assessment
 
 import (
-	"context"
 	"encoding/json/v2"
 	"os"
 	"os/exec"
@@ -10,7 +9,6 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/linkdata/khadga/internal/sandbox"
 	"github.com/linkdata/khadga/skills/dfir-investigation"
 )
 
@@ -41,14 +39,6 @@ func TestDFIRFirstTurn(t *testing.T) {
 		x := newTriageTrial(t, "@"+readByte(0))
 		x.opts.Brief = ""
 		if i == 1 {
-			// The fake probe expects the common fixture's host filename.
-			x.ops.execute = func(ctx context.Context, c sandbox.Config) error {
-				if c.Image != "secret.img" || len(c.Args) != 1 || c.Args[0] != "triage-tools" {
-					t.Fatal("expected discovery only")
-				}
-				c.Image = "private-name.img"
-				return x.execute(ctx, c)
-			}
 			if err := os.Rename(filepath.Join(x.dir, "evidence/private-name.img"), filepath.Join(x.dir, "evidence/secret.img")); err != nil {
 				t.Fatal(err)
 			}

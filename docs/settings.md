@@ -83,7 +83,8 @@ alongside system tools. Use `khadga -kit /absolute/path/to/another-kit`
 to override the setting for that invocation. Resume with the same kit
 path and contents.
 `khadga check-settings` validates the path syntax. At startup Khadga
-tests the tools in the sandbox and lists the commands that passed.
+shows how many known tools passed the sandbox checks and lists available
+and missing commands before hashing the image.
 
 ### Triage context windows
 

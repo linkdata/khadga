@@ -10,6 +10,18 @@ import (
 	"testing"
 )
 
+func TestToolProbeMountsNoProjectFiles(t *testing.T) {
+	cfg := Config{Project: t.TempDir(), ProjectMode: true, Activity: Validate, Args: []string{"triage-tools"}}
+	args, files, err := cfg.mounts()
+	if err != nil || len(files) != 0 || !slices.Equal(args, []string{"--dir", Project + "/case"}) {
+		t.Fatalf("unexpected probe mounts: %v, %d files, %v", args, len(files), err)
+	}
+	cfg.Image = "disk"
+	if _, _, err := cfg.mounts(); err == nil {
+		t.Fatal("accepted evidence for a tool probe")
+	}
+}
+
 func mountFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()

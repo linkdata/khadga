@@ -23,16 +23,20 @@ func availableTools(ctx context.Context, cfg sandbox.Config, execute func(contex
 	defer cancel()
 	var out, diag bytes.Buffer
 	cfg.Args = []string{"triage-tools"}
+	cfg.Image = ""
 	cfg.Stdout, cfg.Stderr = &out, &diag
 	var tools triageDiscovery
 	if err := execute(ctx, cfg); err != nil {
 		return tools, fmt.Errorf("discover forensic tools: %w %.500s", err, diag.String())
 	}
-	if json.Unmarshal(out.Bytes(), &tools, json.RejectUnknownMembers(true)) != nil || len(tools.Programs) == 0 || len(tools.SHA256) != 64 {
-		return tools, errors.New("invalid or empty forensic tool inventory")
+	if json.Unmarshal(out.Bytes(), &tools, json.RejectUnknownMembers(true)) != nil || len(tools.SHA256) != 64 {
+		return tools, errors.New("invalid forensic tool inventory")
 	}
-	for _, tool := range tools.Programs {
-		if !slices.Contains(triagePrograms, tool) {
+	if len(tools.Programs) == 0 {
+		return tools, fmt.Errorf("no forensic tools passed sandbox checks (0/%d)", len(triagePrograms))
+	}
+	for i, tool := range tools.Programs {
+		if !slices.Contains(triagePrograms, tool) || slices.Contains(tools.Programs[:i], tool) {
 			return tools, errors.New("unexpected forensic tool")
 		}
 	}

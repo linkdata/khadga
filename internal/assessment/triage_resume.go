@@ -97,7 +97,7 @@ func (r *triageRun) toolChange(current []string) error {
 	if current == nil {
 		msg.WriteString("Khadga could not verify the original tools. ")
 	} else {
-		fmt.Fprintf(&msg, "cannot continue because the forensic tools changed.\nAvailable tools at start: %d · Available now: %d\n", len(r.Programs), len(current))
+		fmt.Fprintf(&msg, "cannot continue because the forensic tools changed.\nAvailable tools at start: %d · Available now: %d/%d\n", len(r.Programs), len(current), len(triagePrograms))
 		if added := toolDifference(current, r.Programs); len(added) > 0 {
 			fmt.Fprintf(&msg, "Added: %s\n", strings.Join(added, ", "))
 		}

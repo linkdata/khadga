@@ -541,14 +541,17 @@ final outcome to stdout. Read JSON metrics from
 `.khadga/metrics.json`. A completed project shows its outcome again without
 replaying old turns. Errors and gateway warnings go to stderr.
 
-Before the first model request, Khadga reads the image in a read-only
-sandbox to compute its SHA-256 digest. During a long read, stdout shows
+On startup and resume, Khadga first checks known tools in the sandbox
+without mounting evidence. It prints the number available out of the
+number tested and lists available and missing commands. The model receives
+the available list. Bash can also run other installed commands.
+
+Khadga then reads the image in a read-only sandbox to compute its SHA-256
+digest before the first model request. During a long read, stdout shows
 the MiB hashed, total MiB and percentage for the current file about every
-five seconds as data arrives. Khadga then prints the names of the tools
-that passed its sandbox checks. The model receives the same list. Bash
-can also run other installed commands. Khadga repeats the checks on
-resume and before saving a draft. Startup messages stay out of the model
-conversation and `chat.jsonl`.
+five seconds as data arrives. Khadga rechecks the image and tools before
+saving a draft. Startup messages stay out of the model conversation and
+`chat.jsonl`.
 
 `khadga assess` prints JSON metrics on stdout and the private assessment
 directory and live chat on stderr. Both streams can contain case data.

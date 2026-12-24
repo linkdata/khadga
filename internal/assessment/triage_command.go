@@ -67,7 +67,7 @@ func decodeTriageCommand(data []byte) (triageCommand, error) {
 
 // Replace the worker with the requested process in the offline analysis namespace.
 func triageWorker() error {
-	if err := prepareTriage(); err != nil {
+	if err := prepareTriage(false); err != nil {
 		return err
 	}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxTriageCommand+1))
@@ -101,9 +101,9 @@ type triageDiscovery struct {
 	SHA256   string   `json:"sha256"`
 }
 
-// Probe each command using the same mounts as the examination.
+// Probe each command with the examination's tool mounts and no evidence.
 func triageTools() error {
-	if err := prepareTriage(); err != nil {
+	if err := prepareTriage(true); err != nil {
 		return err
 	}
 	var available triageDiscovery
@@ -193,8 +193,8 @@ func (c triageCommand) command(probe bool) *exec.Cmd {
 }
 
 // Discovery and analysis must see the same tools, Python imports and data.
-func prepareTriage() error {
-	if err := sandbox.ImageSelfTest(); err != nil {
+func prepareTriage(probe bool) error {
+	if err := sandbox.ImageSelfTest(probe); err != nil {
 		return err
 	}
 	if err := os.Chdir("/work"); err != nil {

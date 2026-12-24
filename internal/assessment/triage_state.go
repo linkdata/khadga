@@ -186,11 +186,19 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		if err := r.prepareInvestigation(project, cfg, opt); err != nil {
 			return err
 		}
-		inventory, err = r.inputs(ctx, opt.Resume)
-		if err != nil {
+		if err := r.checkTools(ctx, opt.Resume); err != nil {
 			return err
 		}
-		if err := r.status("Available tools (%d) · %s", len(r.Programs), strings.Join(r.Programs, ", ")); err != nil {
+		if err := r.status("Available tools (%d/%d) · %s", len(r.Programs), len(triagePrograms), strings.Join(r.Programs, ", ")); err != nil {
+			return err
+		}
+		if missing := toolDifference(triagePrograms, r.Programs); len(missing) > 0 {
+			if err := r.status("Unavailable in the sandbox: %s", strings.Join(missing, ", ")); err != nil {
+				return err
+			}
+		}
+		inventory, err = r.hashEvidence(ctx, opt.Resume)
+		if err != nil {
 			return err
 		}
 	}
@@ -334,7 +342,10 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	if err := r.status("Rechecking evidence and tools before saving the draft."); err != nil {
 		return err
 	}
-	if _, err := r.inputs(ctx, true); err != nil {
+	if _, err := r.hashEvidence(ctx, true); err != nil {
+		return fmt.Errorf("cannot finish saving the draft: %w", err)
+	}
+	if err := r.checkTools(ctx, true); err != nil {
 		return fmt.Errorf("cannot finish saving the draft: %w", err)
 	}
 	if err := r.verify(ctx, project); err != nil {
@@ -343,7 +354,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 	return r.publishDraft(ctx)
 }
 
-func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
+func (r *triageRun) hashEvidence(ctx context.Context, resume bool) ([]byte, error) {
 	if err := r.status("Hashing evidence/ with SHA-256 in the read-only sandbox..."); err != nil {
 		return nil, err
 	}
@@ -363,30 +374,30 @@ func (r *triageRun) inputs(ctx context.Context, resume bool) ([]byte, error) {
 	}
 	r.worker.Image = inv.Files[0].Name
 	r.DiskBytes = int(inv.Files[0].Bytes)
-	if err := r.status("Hashed %d bytes. Checking forensic tools in the sandbox...", r.DiskBytes); err != nil {
-		return nil, err
+	return inventory, r.status("Hashed %d bytes.", r.DiskBytes)
+}
+
+func (r *triageRun) checkTools(ctx context.Context, resume bool) error {
+	if err := r.status("Checking forensic tools in the sandbox..."); err != nil {
+		return err
 	}
 	d, err := availableTools(ctx, r.worker, r.execute)
 	if err != nil {
 		if resume {
-			return nil, fmt.Errorf("%w\n%s", err, r.toolChange(nil))
+			return fmt.Errorf("%w\n%s", err, r.toolChange(nil))
 		}
-		return nil, fmt.Errorf("%w. Check the sandbox and the trusted kit selected by sandbox.kit or -kit", err)
+		return fmt.Errorf("%w. Check the sandbox and the trusted kit selected by sandbox.kit or -kit", err)
 	}
 	if resume && (d.SHA256 != r.ToolSHA256 || !slices.Equal(r.Programs, d.Programs) || r.Bindings.Kit != hash(r.worker.Kit)) {
-		return nil, r.toolChange(d.Programs)
+		return r.toolChange(d.Programs)
 	}
 	r.ToolSHA256, r.Programs = d.SHA256, d.Programs
-	return inventory, nil
+	return nil
 }
 
 func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Options) error {
 	if opt.Monitor != nil {
 		fmt.Fprintf(opt.Monitor, "To request an interim report from the project directory, run touch .khadga/%s\n", reportMarker)
-		unavailable := toolDifference(triagePrograms, r.Programs)
-		if len(unavailable) > 0 {
-			fmt.Fprintf(opt.Monitor, "Unavailable in the sandbox: %s\n", strings.Join(unavailable, ", "))
-		}
 	}
 	names, _ := json.Marshal(r.Programs)
 	r.runTool = jsontext.Value(fmt.Sprintf(runSchema, names))
