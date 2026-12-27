@@ -27,20 +27,33 @@ type savedReview struct {
 	Reply   string `json:"reply,omitempty"`
 }
 
-// The analyst is suspended only for an explicit review call. Its original
-// tool call stays in Intent until the reply is delivered.
+// Only the lead can suspend its session, for one review or assignment.
 type analystSession struct {
-	Session int              `json:"session"`
-	Turn    int              `json:"turn"`
-	History []jsontext.Value `json:"history"`
+	Session     int              `json:"session"`
+	Turn        int              `json:"turn"`
+	History     []jsontext.Value `json:"history"`
+	Note        string           `json:"note,omitempty"`
+	Assignment  string           `json:"assignment,omitempty"`
+	FirstExport int              `json:"first_export,omitempty"`
+	CallID      string           `json:"call_id,omitempty"`
+	Call        jsontext.Value   `json:"call,omitempty"`
+	Answer      string           `json:"answer,omitempty"`
 }
 
-func (s *triageCheckpoint) validReviewState() bool {
+func (s *triageCheckpoint) validSession() bool {
+	activity := s.Phases[s.Triage.Session].Activity
 	if s.Parent == nil {
-		return s.Phases[s.Triage.Session].Activity == sandbox.Analysis
+		return activity == sandbox.Analysis
 	}
-	return len(s.Intent) != 0 && len(s.Reviews) > 0 && s.Phases[s.Triage.Session].Activity == sandbox.Review &&
-		s.Parent.Session > 0 && s.Parent.Session < s.Triage.Session && s.Phases[s.Parent.Session].Activity == sandbox.Analysis
+	p := s.Parent
+	if p.Session <= 0 || p.Session >= s.Triage.Session || s.Phases[p.Session].Activity != sandbox.Analysis {
+		return false
+	}
+	if s.onAssignment() {
+		return activity == sandbox.Analysis && !s.Mapping && len(p.Call) != 0 && p.CallID != "" && s.Draft == "" &&
+			(p.Answer == "" || len(s.Intent) == 0)
+	}
+	return len(s.Intent) != 0 && len(s.Reviews) > 0 && activity == sandbox.Review
 }
 
 // Resolve one component at a time without ever following a link on the host.
@@ -100,11 +113,16 @@ func (r *triageRun) requestReview(raw string) error {
 	return nil
 }
 
+func (r *triageRun) pauseAnalyst() {
+	r.Parent = &analystSession{Session: r.Triage.Session, Turn: r.Turn, History: r.History, Note: r.Note}
+	r.Note = ""
+}
+
 func (r *triageRun) startReview(ctx context.Context, id string) error {
 	if err := r.syncReviews(true); err != nil {
 		return err
 	}
-	r.Parent = &analystSession{Session: r.Triage.Session, Turn: r.Turn, History: r.History}
+	r.pauseAnalyst()
 	r.Triage.Session = len(r.Phases)
 	r.Phases = append(r.Phases, Phase{Activity: sandbox.Review})
 	r.Turn, r.NextTokens, r.Triage.EstimatedTokens = 0, 0, 0
@@ -135,26 +153,31 @@ func (r *triageRun) continueReview(ctx context.Context, id string) error {
 	if err := r.syncReviews(true); err != nil {
 		return err
 	}
+	locator := fmt.Sprintf("Independent review saved at /project/case/reviews/%d.reply.md", n)
+	return r.returnToAnalyst("review", id, locator, review.Reply, ". Read the saved file for the full reply.")
+}
+
+func (r *triageRun) returnToAnalyst(name, id, locator, reply, fallback string) error {
 	p := r.Parent
 	r.Triage.Session, r.Turn, r.History = p.Session, p.Turn, p.History
+	r.Note = p.Note
 	r.Parent, r.NextTokens, r.Triage.EstimatedTokens = nil, 0, 0
-	locator := fmt.Sprintf("Independent review saved at /project/case/reviews/%d.reply.md", n)
-	text := locator + "\n" + review.Reply
+	text := locator + "\n" + reply
 	room, err := r.outputRoom(id, "")
 	if err != nil {
 		return err
 	}
 	if !room.fits(text) {
-		text = locator + ". Read the saved file for the full reply."
+		text = locator + fallback
 	}
 	if err := r.toolReply(r.Intent, id, text, false); err != nil {
 		return err
 	}
 	r.Intent = nil
-	// The separate review phase already accounts for the time spent.
+	// The separate phase already accounts for the time spent.
 	phase := &r.Phases[p.Session]
-	phase.Calls = append(phase.Calls, Tool{ID: id, Name: "review", Turn: p.Turn, Bytes: len(text)})
-	return r.save(entry{Turn: r.Turn, Role: "tool", ID: id, Name: "review", Content: text})
+	phase.Calls = append(phase.Calls, Tool{ID: id, Name: name, Turn: p.Turn, Bytes: len(text)})
+	return r.save(entry{Turn: r.Turn, Role: "tool", ID: id, Name: name, Content: text})
 }
 
 // Publish only snapshots committed in the checkpoint. Never infer work

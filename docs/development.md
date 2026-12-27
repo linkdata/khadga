@@ -127,8 +127,19 @@ even during the survey.
 The method adapts [Cloudflare’s unit review](https://github.com/cloudflare/security-audit-skill/blob/main/skills/security-audit/UNIT-REVIEW.md)
 to forensic questions. The investigator decides how to divide the work,
 which leads to pursue and when to seek a critique. It uses `run` for
-commands, `review` for a fresh critic and `submit_report` for the
-finished file.
+commands, `assign` for one [checklist item](../skills/dfir-investigation/steps/item.md),
+`review` for a fresh critic and `submit_report` for the finished file.
+
+Only the lead in a blind investigation has `assign`. Khadga suspends
+the lead while a fresh analysis session handles the question on the
+same model. The investigator has `run` and the shared workspace.
+Its opening prompt excludes the lead's history and standing questions.
+Its text reply is checkpointed and returned to the lead as a tool
+result with the new export range. If the reply exceeds the available
+space, the lead gets the locator and the full reply stays in the chat.
+An interim request returns control to the lead at the next model
+request boundary. `TestTriageSerialAssignments` exercises both sessions
+across compaction and interruption.
 
 The [procedure](../skills/dfir-investigation/steps) and
 [reference guides](../skills/dfir-investigation/references) are available
@@ -154,7 +165,7 @@ The investigator writes the report in sections and calls `submit_report`
 with a file under `/work`. Khadga checks the path like a review attachment
 and commits a snapshot before publishing `case/triage.md`. A later edit to
 the working file cannot change the submitted draft. A direct text answer
-in the investigation session also ends triage. Text is never interpreted
+from the lead or a focused investigator also ends triage. Text is never interpreted
 as a file path.
 The automated draft requires examiner review. The separate
 [generated report exercise](go-assessment.md#full-report-exercise)
@@ -180,7 +191,7 @@ request over 16 MiB. The opening prompt can exceed the soft threshold. See
 
 A compaction keeps the current assignment.
 The session number identifies the active conversation. Each compaction
-opens a new analyst session. Reviews also get their own session numbers,
+opens a new analyst session. Reviews and assignments get their own session numbers,
 then control returns to the previous analyst session. Resuming a checkpoint
 can continue the same session.
 

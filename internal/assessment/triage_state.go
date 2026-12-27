@@ -564,7 +564,7 @@ func (r *triageRun) load() error {
 	checksum := saved.Checksum
 	saved.Checksum = ""
 	raw, err := json.Marshal(saved, json.Deterministic(true))
-	if err != nil || checksum != hash(string(raw)) || saved.Triage == nil || saved.Triage.Session < 1 || saved.Triage.Session >= len(saved.Phases) || !saved.validReviewState() ||
+	if err != nil || checksum != hash(string(raw)) || saved.Triage == nil || saved.Triage.Session < 1 || saved.Triage.Session >= len(saved.Phases) || !saved.validSession() ||
 		saved.Offset < 0 || saved.Sequence < 0 || saved.Turn < 0 || saved.Turn > saved.Triage.Requests || saved.Triage.Calls != len(saved.Receipts) ||
 		saved.Boundary != "" && (len(saved.Intent) != 0 || len(saved.History) < 3) ||
 		saved.Draft != "" && saved.DraftSHA256 != hash(saved.Draft) || saved.Outcome == "TRIAGE_DRAFT" && saved.Draft == "" {

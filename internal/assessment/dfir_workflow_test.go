@@ -153,7 +153,7 @@ func TestDFIRCoverageReview(t *testing.T) {
 		readProject(t, x.dir, "case/reviews/1.reply.md") != early {
 		t.Fatal("lost the target assignment or review across survey compaction")
 	}
-	analyst := dfirOpening(t, q[5], "run", "review", "submit_report")
+	analyst := dfirOpening(t, q[5], "run", "review", "assign", "submit_report")
 	const reportGuide = "/skills/dfir-investigation/steps/report.md"
 	if strings.Contains(q[4], reportGuide) || !strings.Contains(q[5], reportGuide) {
 		t.Fatal("expected the report guide link only after the survey handoff")

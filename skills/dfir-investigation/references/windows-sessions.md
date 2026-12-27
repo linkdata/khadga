@@ -10,8 +10,11 @@ interpreting the events.
   interval, reboot boundaries and gaps. Keep the time basis and the
   record order within each log if the clock changes.
 - [ ] Find the account, peer, logon type and result. In Security,
-  compare 4624 successes with 4625 failures. Logon types include
-  network (3), unlock (7) and remote interactive (10). A network
+  compare 4624 successes with 4625 failures. Group failures by account,
+  source, type, status and substatus. Inspect the exceptions, including
+  single failures. Today's accounts cannot establish earlier existence.
+  Logon types include network (3), service (5), unlock (7) and
+  remote interactive (10). A network
   logon alone cannot establish desktop use or access to a resource.
 - [ ] Match the logon ID on the same host within a boot. Check for
   logoff (4634). Missing logoff records leave the end uncertain.

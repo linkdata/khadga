@@ -1,9 +1,23 @@
-# Check one event log
+# Establish the clock and log coverage
 
 Identify the file and interval first. With `target-query -j -f evtx`,
 default discovery matches the full path. A bare filename can yield zero
-rows. Try `--log-file-glob='*System.evtx'` and verify the channel because
-other names can match.
+rows. Try `--log-file-glob='*System.evtx'`. **Group by source file and
+channel before counting.** Separate similarly named logs. Filter by
+provider as well as event ID. Check totals against distinct record IDs
+within each log, including resets, gaps and possible duplicates.
+
+- [ ] Within one log generation, sort by **numeric EventRecordID**.
+  Show the IDs and times bracketing any reversal. For Kernel-General 1
+  show `OldTime` and `NewTime`. Check Security 4616 independently.
+  Verify the order of boots and identity changes before dating them.
+  IDs from different channels cannot be compared directly.
+- [ ] Mark boots, shutdowns and gaps. Compare Kernel-General 12/13,
+  Kernel-Power 41 and EventLog 6005/6006/6008. Separate boot time from
+  reports about the previous shutdown. Check dropped audits (Security
+  1101) separately from clearing (1102). Explain the effect on negatives.
+
+## Reading individual records
 
 **Copy field values INSIDE the loop.** Dissect can reuse an earlier
 record's timestamp and user ID objects for a later event. Saving whole

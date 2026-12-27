@@ -55,6 +55,13 @@ The model gets the anonymous image path, available tools, command limits
 and a short checklist. It maps the capture, asks a critic to check the
 list and leaves one next check in `/work/progress.md`. A text reply
 hands the files to a fresh [investigation session](../skills/dfir-investigation/SKILL.md).
+The lead chooses one small checklist question at a time. Look for
+`call assign` in the monitor. Each call starts a [separate investigator](../skills/dfir-investigation/steps/item.md)
+with the same model, tools on disk and working files. The lead waits
+for an answer, checks the cited lines and updates the checklist before
+choosing another item. The skill guides these decisions. Khadga does
+not grade the answers or decide when to tick a box.
+
 The model can read procedure and source guides as needed. Bash can
 also use utilities on the sandbox's `PATH`. By default, project guidance,
 other case files and previous conversations stay out of the initial prompt. The
@@ -62,7 +69,8 @@ tools work offline. For memory analysis, put any available Volatility
 symbols in the kit's `symbols/` directory.
 
 **For a question-directed examination**, add `-brief questions.md`.
-This starts the investigator directly so the brief can limit collection.
+This starts the investigator directly, without the survey or separate
+assignments, so the brief can limit collection.
 Name the question, allowed sources and any time range. For example,
 “Using event logs alone, did the last remote connection resume an
 existing session? Give the record locations and any uncertainty.”
@@ -78,9 +86,14 @@ is never mounted. Keep the same brief and option on resume. To follow up
 on a blind result, start a separate project with a verified image copy.
 
 **Follow the investigation in `case/progress.md`.** The investigator
-keeps a [first pass table](../skills/dfir-investigation/steps/questions.md)
-with one observation or blocker per question, supporting lines and
-leads to revisit. An initial observation may answer only part of a question.
+keeps a [source checklist and question table](../skills/dfir-investigation/steps/questions.md)
+in `.khadga/work/progress.md`. The analyst's opening command adds the
+checklist once, preserving survey notes and edits on resume.
+Look for [record order and event links](../skills/dfir-investigation/references/correlate.md)
+before relying on the timeline. Repeated attempts can have different
+outcomes, and several sessions can overlap the same change.
+Look for the intervals examined, supporting lines and unresolved leads.
+An initial answer may leave other sources unchecked.
 The [working checklists](../skills/dfir-investigation/references/checks.md)
 can branch into linked files. For instance, a persistence question
 could lead to separate checks on task registration and execution.
@@ -148,7 +161,9 @@ Khadga asks for a short working note with tools disabled. The note
 should start with the active question, working file and next step,
 including the stopping condition when known. The analyst continues
 in a fresh context with the checklist, note and recent result when they
-fit. A long index stays in `/work/progress.md`. A large result may
+fit. An assigned investigator keeps its own question through compaction.
+The lead's checklist stays available in `/work/progress.md`.
+A large result may
 become an export path and line number. Check summaries against the
 original chat and exports.
 
@@ -177,24 +192,26 @@ during collection.
    checks the listings for missed targets and unsupported inferences.
    The investigator then uses the [standing questions](../skills/dfir-investigation/steps/questions.md)
    to choose checks and revise the plan as evidence emerges.
-2. **After the first deeper check**, the investigator asks a fresh
-   [critic](../skills/dfir-investigation/steps/critic.md) to check one
-   claim against the cited records. Later reviews use this same guide,
+2. **After the first chronology check**, the investigator asks a fresh
+   [critic](../skills/dfir-investigation/steps/critic.md) to test the
+   proposed order against the records. Later reviews use this same guide,
    each with a fresh context.
 3. **Before synthesis**, a [coverage review](../skills/dfir-investigation/steps/collection.md)
    compares the checks performed with the scope, original inventory
-   and saved records. Check
-   whether gaps and failed reads are visible in the conclusions.
+   and saved records. Look for a review of the working checklist
+   and a decision on each material gap before drafting.
 
 For a focused request a single review can suffice. The investigator
 can correct an omission, refute an objection with evidence or explain
 what remains unknown. The skill calls for continued work while there
 is a feasible check that could materially change the answer. The
 [report guidance](../skills/dfir-investigation/steps/report.md) suggests
-checking individual findings before drafting and then reviewing
-the whole report. One critique can cover a narrow answer. The chat
-records the actual exchanges. The analyst can verify a wording or
-citation fix directly against the records.
+checking individual findings, asking for focused critiques on disputed
+links before drafting and then reviewing
+the whole report once. Later reviews focus on changed claims.
+One critique can cover a narrow answer. The chat records the actual
+exchanges. The analyst can verify a wording or citation fix directly
+against the records.
 
 **To request an interim report**, open another terminal in the same
 project and run `touch .khadga/report-now`. Leave this file empty.

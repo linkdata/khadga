@@ -5,7 +5,9 @@ configuration or request to the last observed effect.
 
 - [ ] What requested it? Check the parent, invoking account, arguments,
   path and time. For a service, task or startup entry, identify its
-  creator, trigger, configured identity and target separately.
+  creator, enabled state, trigger, execution account, required session,
+  privilege level and target separately. Separate arguments passed to
+  the target from settings that govern when it runs.
 - [ ] Did it start? Compare process, scheduler or service history with
   independent launch traces such as Windows Prefetch. Check failures
   and later retries. Treat installation, command text and linked files

@@ -34,7 +34,7 @@ func TestSandboxDFIRGuides(t *testing.T) {
 		}
 		all.Write(body)
 		switch name {
-		case "SKILL.md", "checklist.md", "steps/critic.md", "steps/target-critic.md", "steps/targets.md", "steps/questions.md":
+		case "SKILL.md", "checklist.md", "steps/critic.md", "steps/target-critic.md", "steps/targets.md", "steps/questions.md", "steps/item.md":
 			queue = append(queue, string(body)) // Supplied directly to the mapper, analyst or critic.
 		default:
 			unseen[name] = string(body)
@@ -138,11 +138,30 @@ func TestSandboxDFIRWorkingChecklist(t *testing.T) {
 grep -qF -- '- [ ]' /work/progress.md
 printf '%%s' '%s' > /work/progress.md
 printf '%%s' '%s' > /work/times.md`, notes, topic)
+	// Run the analyst's actual checklist setup after the survey handoff.
+	_, example, _ := strings.Cut(investigation.Questions, "```bash\n")
+	setup, _, ok := strings.Cut(example, "```")
+	_, template, found := strings.Cut(investigation.Questions, "\n## Sources\n")
+	if !ok || !found || !strings.Contains(template, "## Questions\n") {
+		t.Fatal("missing source and question checklist or setup example")
+	}
+	// Complete one check and reopen the same checklist without losing edits.
+	first, _, _ := strings.Cut(strings.TrimSpace(template), "\n")
+	if !strings.HasPrefix(first, "- [ ] ") {
+		t.Fatal("expected an open source check")
+	}
+	checklist := notes + "\n\n## Sources\n" + strings.Replace(template, "- [ ]", "- [x]", 1)
+	reopen := setup + `sed -i '/^## Sources$/,/^- \[ \]/s/^- \[ \]/- [x]/' /work/progress.md
+` + setup + "cat /work/times.md"
 	x := newTriageTrial(t,
 		fmt.Sprintf(`@write|{"program":"bash","args":["-c",%q]}`, script),
 		"Check the remaining leads.",
 		"Target list prepared.",
-		`@read|{"program":"cat","args":["/work/progress.md","/work/times.md"]}`,
+		fmt.Sprintf(`@read|{"program":"bash","args":["-c",%q]}`, reopen),
+		`@clock:assign|{"question":"Check the first entry in /work/times.md."}`,
+		`@note|{"program":"bash","args":["-c","sed -n '1p' times.md > result.md && cat result.md"]}`,
+		"First entry is open (turn-003:1).",
+		`@verify|{"program":"cat","args":["result.md"]}`,
 		"Time basis remains uncertain.")
 	x.opts.Brief = ""
 	x.closeAfter(1)
@@ -156,10 +175,14 @@ printf '%%s' '%s' > /work/times.md`, notes, topic)
 		t.Fatal("analyst edits lost during compaction")
 	}
 	m, err = run()
-	if err != nil || m.Outcome != "TRIAGE_DRAFT" || m.Triage.Executions != 2 || m.Triage.Session != 3 || len(x.requests()) != 5 {
+	if err != nil || m.Outcome != "TRIAGE_DRAFT" || m.Triage.Executions != 4 || m.Triage.Session != 3 || len(x.requests()) != 9 {
 		t.Fatalf("resumed investigation got %+v, %v", m.Triage, err)
 	}
-	if got := readProject(t, x.dir, "case/exports/turn-002.out"); got != notes+topic || x.state().Checklist != notes {
+	got := readProject(t, x.dir, "case/exports/turn-002.out")
+	if strings.Count(got, first) != 1 || !strings.HasSuffix(got, topic) || x.state().Checklist != checklist {
 		t.Fatal("working files lost across restart and handoff")
+	}
+	if readProject(t, x.dir, "case/exports/turn-004.out") != "- [ ] Revisit clock change\n" {
+		t.Fatal("assignment and lead did not share the working files")
 	}
 }

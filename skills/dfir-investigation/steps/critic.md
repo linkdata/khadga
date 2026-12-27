@@ -19,15 +19,24 @@ recover or use credentials.**
 
 ## For coverage or a whole report
 
-- **Coverage. Check every question first.** Compare the original targets
-  and questions with the checks and answers. Flag missing answers, failed
-  citations and unsupported negatives. Check unresolved leads, missed
-  sources or intervals that could change the conclusions.
-  Check for later corrections. Omit `file` to list exports.
-- **Whole report.** Compare the summary, timeline and detailed findings.
-  Check that the actors, intervals, outcomes and uncertainty agree.
+- **Coverage. Start with omissions.** Compare targets and source
+  boxes with cited results. If the checklist is missing, flag it and
+  still assess the available evidence. Check both ends of each
+  material session and any failures hidden by aggregate counts.
+  Sample broad results for unexplained entries, failures and exceptions.
+  Distinguish an unavailable source from a failed filter or unread rows.
+  Check unanswered questions and unsupported negatives. Omit `file` to
+  list exports when needed.
+- **Whole report.** Trace each claim of order or cause in the summary
+  back to the timeline and cited rows. Flag reversed sequences,
+  merged attempts and stronger claims than the findings support.
   Start with the most consequential claims. Test links and alternative
-  explanations against independent sources.
+  explanations against independent sources. Check that totals refer to the
+  named sources. Do not repeat the entire collection review.
+
+For chronology, compare adjacent source sequence numbers with timestamps
+around the disputed transition. Request the original time fields if
+needed. Distinguish an event from its later detection or notification.
 
 ## Using `read_record`
 

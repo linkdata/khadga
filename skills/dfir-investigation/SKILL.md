@@ -26,7 +26,7 @@ timestamps alone cannot establish when logging started or stopped.
 
 **Start with the matching platform guide below.** Follow only the
 links and checks needed for the question. Skip the full plan, index
-and standing questions. Keep short notes if needed. Before another
+and standing questions. Keep short notes in `/work/progress.md` if needed. Before another
 check, name the uncertainty it could resolve.
 
 **Stop when the records answer the question or no in-scope check

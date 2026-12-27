@@ -1,41 +1,63 @@
 ## Standing questions for a blind or open-ended examination
 
-First use `run` to read `/work/progress.md`. Keep the survey.
-If the table is missing, append it once with
+You are the **lead investigator**. Your job is to choose questions,
+verify answers and connect findings. **Delegate every image read
+with `assign`. Never inspect the image yourself.** Use `run` for your
+notes, guides, returned records and report.
+
+**ONE uncertainty per assignment.** Sources and Questions below track
+coverage. Never send a whole heading, inventory or list of tasks.
+Write one question about a specific subject and interval. What single
+observation would settle it? **If you could answer part and leave
+another part open, split it.** Keep the rest on your checklist.
+
+**First call** — run this Bash block to open the checklist. Keep the
+Sources heading and edit the file in place.
 
 ```bash
-printf '\n\n' >> /work/progress.md &&
-grep '^|' /skills/dfir-investigation/steps/questions.md >> /work/progress.md
+set -e
+if ! grep -Fxq '## Sources' /work/progress.md; then
+    if test -f /work/progress.md; then cat /work/progress.md; fi
+    printf '\n\n' >> /work/progress.md
+    sed -n '/^## Sources$/,$p' /skills/dfir-investigation/steps/questions.md >> /work/progress.md
+fi
+sed -n '/^- \[ \]/p' /work/progress.md
 ```
 
-Resume any pending row with a check already written. Otherwise
-start with the row closest to the survey's next check.
+**Next call — `assign`.** Resume the active question if one exists.
+Otherwise start with this single clock check. Adapt the source to
+the survey in `/work/progress.md`.
 
-**ONE row at a time.** Repeat for each pending observation.
-Leave all Follow-up boxes open during this first pass.
+```json
+{"question":"In the primary system log on /project/evidence/image.raw, does time go backwards in record order? Read /skills/dfir-investigation/references/correlate.md. Stop at the first bracketing pair, the end of the stream or a specific blocker."}
+```
 
-1. Write before collecting. In a pending row, fill in “Source
-   and check” with one source and one fact to test. After each edit,
-   verify the saved row with `grep -F` on its question.
-2. Choose the platform guide in `/skills/dfir-investigation/SKILL.md`.
-   Follow its link for this topic. Reuse guides already read.
-   **Use ONLY the step for the fact you wrote down.** Leave the
-   rest of the topic checklist for follow-up.
-3. Show the record identifier and the field you set out to check.
-   Stop at the first answer or a concrete blocker. If you need a
-   different source, record what blocked the original check first.
-4. Replace Pending with **ONE observable fact** about that check.
-   Cite every export line needed to verify it, including a heading
-   if it supplies the path or field name. Drop unsupported details.
-   If blocked, record the reason and cite the attempt. Put the next
-   question after `[ ]` in Follow-up. Leave interpretation for that check.
+1. Ask `review` to test the first sequence. Read
+   `/skills/dfir-investigation/steps/coordinate.md` and the matching
+   platform guide named in `/skills/dfir-investigation/SKILL.md`.
+   Investigate the cause and any later changes separately.
+2. **Update `/work/progress.md` BEFORE the next assignment.** Print
+   the saved result, decisive export lines, limits and next open
+   question. Revisit the coverage boxes as you go.
+3. Before drafting, follow `/skills/dfir-investigation/steps/collection.md`
+   for coverage review. Your own text reply ends the investigation.
 
-For example, enter “Task definition — which program does T name?”
-If `turn-008.out` names task T on line 16 and its action on line 17,
-fill the last three cells with “T names A”, “turn-008:16–17” and
-“[ ] Did A run at sign-in?”
+## Sources
 
-| Question | Source and check | First observation or blocker | Export lines | Follow-up |
+- [ ] Does source record order agree with the timestamps? Check both sides of any reversal.
+- [ ] Establish time basis, restarts and gaps
+- [ ] Account, session and privilege history
+- [ ] Execution traces and automatic starts
+- [ ] File changes, deleted items and earlier names
+- [ ] User activity, application history and downloads
+- [ ] Devices, network activity and access controls
+- [ ] Security alerts, responses and loss of visibility
+- [ ] Match each material attempt or session to its outcome and related changes
+- [ ] Independent coverage review of progress.md
+
+## Questions
+
+| Question | Smallest open question | Observation or blocker | Export lines | Follow-up |
 |---|---|---|---|---|
 | Was the system compromised or misused? How did access begin and what ran? | | Pending | | [ ] |
 | Which accounts were used? Were credentials exposed or privileges raised? | | Pending | | [ ] |
@@ -45,8 +67,3 @@ fill the last three cells with “T names A”, “turn-008:16–17” and
 | What data was accessed or staged? Was exfiltration attempted or completed? | | Pending | | [ ] |
 | Were traces hidden or defenses impaired? What was altered, destroyed or disrupted? | | Pending | | [ ] |
 | Which systems were affected? What are the first and last supported events? | | Pending | | [ ] |
-
-**When every row has an observation or blocker**, read
-`/skills/dfir-investigation/steps/coordinate.md` to investigate the
-open questions in depth. Review coverage before synthesis.
-A text reply ends the investigation.

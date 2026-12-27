@@ -57,7 +57,7 @@ func (r *triageRun) prepareInvestigation(project *os.File, cfg settings.Settings
 		Mounts: hash(fmt.Sprintf("%#v", cfg.Sandbox.ReadOnlyMounts)),
 		Kit:    hash(cfg.Sandbox.Kit),
 		Brief:  hash(brief),
-		Method: hash(fmt.Sprintf("%q %q %q %q %q", runSchema+submitSchema, summaryPrompt+runReminder+reportReminder, reviewSchema+recordSchema+finishReview, r.skillDigest, r.method)),
+		Method: hash(fmt.Sprintf("%q %q %q %q %q", runSchema+assignSchema+submitSchema, summaryPrompt+runReminder+reportReminder, reviewSchema+recordSchema+finishReview, r.skillDigest, r.method)),
 	}
 	if opt.Resume {
 		switch {

@@ -42,6 +42,8 @@ func (r *triageRun) progressText() string {
 		role = "Independent critic"
 	} else if r.Mapping {
 		role = "Target survey"
+	} else if r.onAssignment() {
+		role = "Checklist assignment"
 	}
 	fmt.Fprintf(&b, "%s · session %d · %d requests · %d compactions\n\n", role, r.Triage.Session, r.Triage.Requests, r.Triage.Compactions)
 	fmt.Fprintf(&b, "Context window %d tokens", r.contextWindow())

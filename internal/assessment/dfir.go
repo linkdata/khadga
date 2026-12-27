@@ -25,7 +25,7 @@ func (r *triageRun) prepareChecklist() error {
 	if err != nil {
 		return err
 	}
-	r.method = string(skill) + "\n" + investigation.Questions
+	r.method = string(skill)
 	var files strings.Builder
 	err = fs.WalkDir(investigation.Files, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -49,17 +49,26 @@ func (r *triageRun) prepareChecklist() error {
 }
 
 func (r *triageRun) basePrompt() string {
+	if r.onAssignment() {
+		return r.Parent.Assignment
+	}
 	method := r.method
 	if r.Mapping {
 		method = investigation.Targets + "\n" + investigation.Checklist
+	} else if r.canAssign() {
+		method += "\n" + investigation.Questions
 	}
+	return r.taskPrompt(method)
+}
+
+func (r *triageRun) taskPrompt(method string) string {
 	return fmt.Sprintf("Evidence image: %s\nPrograms for the run function: %s\n"+
 		"Each command has up to %d hours.\n\n%s",
 		sandbox.ImagePath, strings.Join(r.Programs, ", "), limits.LongCommand/time.Hour, method)
 }
 
 func (r *triageRun) seedChecklist() error {
-	text := investigation.Questions
+	text := "# Working notes\n"
 	if r.Mapping {
 		text = investigation.Checklist
 	}

@@ -66,7 +66,7 @@ func (r *triageRun) handoffTokens() int {
 }
 
 func (r *triageRun) contextWindow() int {
-	if r.Parent != nil {
+	if r.Parent != nil && !r.onAssignment() {
 		return r.Limits["reviewer_context_tokens"]
 	}
 	return r.Limits["context_tokens"]

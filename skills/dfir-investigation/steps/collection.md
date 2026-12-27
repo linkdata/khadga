@@ -16,25 +16,29 @@ explanations. For example,
 
 ## Coverage before synthesis
 
-**Skip this step for a single finding or a draft correction.**
-For a full investigation, reopen the target review named in
+**For a full investigation, ask a fresh critic about omissions BEFORE
+drafting.** The survey covered only targets. A finding review checked
+only one claim. Reopen the target review named in
 `/work/progress.md`. If none is named, check
 `/project/case/reviews/1.request.md` and `/project/case/reviews/1.reply.md`
 for the survey. Compare the original targets and branch notes with
-`/work/progress.md`. Restore missing answers, unresolved leads and
-citations. Include the sources and intervals checked, failed reads,
-exclusions and corrections. Reopen any row where a feasible check
-could change the conclusion.
+`/work/progress.md`. **Print the remaining boxes** with
+`grep -nF '[ ]' /work/progress.md`. If the checklist is missing, use
+the setup in `/skills/dfir-investigation/steps/questions.md` and
+reconcile it with your records. Include checked intervals, order
+evidence, repeated attempts, failed reads and exclusions. Reopen any
+row where a feasible check could change the conclusion.
 
 When ready, call `review` with
 
 ```json
-{"question":"Review coverage against the scope and original target list. What material gaps remain after checking the saved records?","file":"progress.md"}
+{"question":"Review coverage against the targets, sources and questions. Check the chronology against record order. Which missing intervals, unmatched attempts or contrary records could change an answer? Give decisive lines and the smallest useful checks.","file":"progress.md"}
 ```
 
-Save the review number, scope, key export lines and decision in
-`/work/progress.md`. Before repeating a review, identify what changed
-within its scope.
+Save the review number, scope, key export lines and decisions beside
+the coverage box in `/work/progress.md`. Reopen affected checks.
+Return to this reply after follow-up. Tick the box when each material
+objection is resolved, refuted or blocked with a reason.
 
 ## Decide what to pursue
 
@@ -55,5 +59,4 @@ change the answer or its confidence. For a stalled task, name the new
 source, method or test that could resolve it. If there is none, record
 the limit and move on. Revisit a critique when the evidence changes.
 When the remaining questions are answered or blocked, read
-`/skills/dfir-investigation/steps/report.md`. **Check ONE finding per
-review** before drafting the full report.
+`/skills/dfir-investigation/steps/report.md`.

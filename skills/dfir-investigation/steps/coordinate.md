@@ -1,79 +1,42 @@
-# Expand one topic at a time after the first pass
+# Assign one open check
 
-Read `/work/progress.md`. First observations are leads. Follow-up
-boxes track unanswered questions. **Work on ONE branch at a time.**
-On resume, reopen the active branch. Check its return condition
-and print the open box. Reuse guides already read in this session.
+Read `/work/progress.md`. Choose the gap most likely to change an
+answer. Check existing exports first. If they settle it, record the
+answer yourself. Otherwise save **one active question** in the notes.
+If the source is unclear, use `/skills/dfir-investigation/references/survey.md`
+to choose one.
 
-## Open a topic before collecting more evidence
-
-Choose the open question most likely to change a conclusion.
-**Read the topic guide** linked from the platform guide in
-`/skills/dfir-investigation/SKILL.md`. If none fits, use the platform
-guide itself. Use `/skills/dfir-investigation/references/checks.md`
-for the branch format. If the source is unknown, consult
-`/skills/dfir-investigation/references/survey.md` for that source only.
-
-Link the branch file in `/work/progress.md`. Write the question, guide
-filename, return condition and one open box for one fact from one
-source in the branch. Print the saved check.
-
-## Follow the checklist
-
-Read `/skills/dfir-investigation/references/examine.md` and
-`/skills/dfir-investigation/references/records.md`.
-
-1. Test only the open check. Save the observation or concrete blocker
-   and its export lines immediately in the branch file. Print the saved
-   lines. Tick the existing box in place when the check is finished.
-   A tick means checked. State the outcome, including any uncertainty.
-2. **First check of the first topic — CALL `review` NOW**, before
-   opening another box. Send only the claim, scope and export lines.
-   Omit `file`. Skip if already reviewed or there is no observation.
+1. **Can one observation settle this?** A request to inventory a
+   source or to identify, date and explain an event is too broad.
+   If the subject is unknown, find one candidate first. Leave
+   attribution, consequences and other candidates for later checks.
+2. **Call `assign` with one short question and a stop condition.**
+   Name the subject, interval, source path and exact guide. The
+   investigator sees only your question and the shared files.
+   Skip command recipes, numbered lists and requests for tables.
 
    ```json
-   {"question":"Task T names A (turn-008:17). Does the start event at turn-011:4–6 show that T launched A? Check the link and give the limits."}
+   {"question":"In /work/requests.jsonl, did job A start at the sign-in in turn-008:17? Read /skills/dfir-investigation/references/execution.md. Stop at the matching outcome or a gap in that session."}
    ```
 
-   Check objections against the records. Save the review number and
-   your decision in the branch. Correct errors or explain a disagreement.
-   If an objection needs more evidence, write the smallest check as
-   the next open box and return to step 1.
-3. If another check could change the answer and the return condition
-   is still open, write one box and repeat from step 1.
-4. Otherwise verify the citations using `records.md`. For a subtopic,
-   answer the parent's open box and resume that branch.
+3. **Record the answer before delegating again.** Check the decisive
+   lines using `/skills/dfir-investigation/references/records.md`.
+   Save the result or blocker and citations beside the check. Update
+   the relevant box now. Print the edit and next open question.
+   For safe edits read `/skills/dfir-investigation/references/checks.md`.
 
 ## STOP before changing topics
 
-**Write the answer below the table in `/work/progress.md`**, even
-if the row stays open. The coverage critic sees this file and can
-check exports. It cannot follow a link to your notes.
+As lead, use `/skills/dfir-investigation/references/correlate.md` to
+link answers. Compare attempts, failures and retries. Reopen a
+contradicted conclusion. Check the next unmatched transition that
+could change the answer. Apply the same split to critic suggestions.
 
-> Persistence — Task T names A (turn-008:17). At sign-in T started A
-> (turn-011:4–6). Completion is unknown. Next — Did A leave output?
-
-Include the decisive sequence, limits and remaining leads. Cite
-their export lines. If blocked, name the gap. If no leads remain,
-say so. Print the saved answer. Mark Follow-up `[x]` when every part
-of the row is answered, blocked or outside scope. Otherwise keep
-`[ ]` with the next question. Update the active path when you
-choose the next row.
-
-## When a lead appears
-
-Before pursuing a lead, even from a critic, search `/work/progress.md`,
-topic notes and saved results. Reuse an answer if it covers the same
-subject and interval with adequate sources and methods.
-
-Save leads for other questions in the parent as you see them.
-For a necessary subtopic, link another file and mark where to resume.
-Mark optional leads separately. When new evidence challenges an answer,
-reset its Follow-up to `[ ]` with the question to revisit. Preserve
-the first observation. Correct earlier claims and give the reason.
-
-## After the last topic
-
-Print the table with `grep '^|' /work/progress.md`. **If any Follow-up
-is still open, work that row next.** Once all rows are accounted for,
-read `/skills/dfir-investigation/steps/collection.md` for coverage review.
+Keep detailed tables in linked files. Put the decisive sequence,
+citations and limits in `/work/progress.md` itself for the critic.
+**One example cannot close a broad box.** Compare the checked scope
+with the survey. Keep `[ ]` and name the next question while another
+subject, interval or exception could change the answer. Mark `[x]`
+when covered, blocked with a reason or outside scope. Inspect Sources
+and Questions. When only coverage review remains, read
+`/skills/dfir-investigation/steps/collection.md`.

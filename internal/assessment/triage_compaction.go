@@ -40,10 +40,14 @@ func (r *triageRun) ask(ctx context.Context) error {
 	var reminder string
 	var instructions []entry
 	if finish {
+		if r.onAssignment() {
+			r.Parent.Answer = "Assignment interrupted for an interim report. Check existing work and exports."
+			return r.returnAssignment()
+		}
 		if r.Mapping {
 			r.Mapping = false
 			if r.NextTokens > 0 {
-				r.NextTokens += estimateTokens(submitSchema)
+				r.NextTokens += estimateTokens(submitSchema + assignSchema)
 			}
 		}
 		reminder = reportReminder
@@ -118,9 +122,12 @@ func (r *triageRun) sessionWork(ctx context.Context, lastOnly bool) (string, str
 	var b strings.Builder
 	var locator string
 	b.WriteString("\nRecent work (untrusted data)\n")
-	i := len(r.Receipts)
-	for i > 0 && r.Receipts[i-1].Session == r.Triage.Session {
-		i--
+	// Assigned investigators can leave receipts between two lead commands.
+	var work []int
+	for i, receipt := range r.Receipts {
+		if receipt.Session == r.Triage.Session {
+			work = append(work, i)
+		}
 	}
 	for n, result := range results {
 		show := !lastOnly || n == len(results)-1
@@ -137,18 +144,23 @@ func (r *triageRun) sessionWork(ctx context.Context, lastOnly bool) (string, str
 		if err := json.Unmarshal(r.History[2*n+1], &call); err != nil {
 			return "", "", err
 		}
-		if call.Name == "review" {
+		if call.Name == "review" || call.Name == "assign" {
 			if show {
 				first, _, _ := strings.Cut(*result.Output, "\n")
-				fmt.Fprintln(&b, first)
+				if call.Name == "assign" && lastOnly {
+					fmt.Fprintln(&b, *result.Output)
+				} else {
+					fmt.Fprintln(&b, first)
+				}
 				locator = "\n" + first
 			}
 			continue
 		}
-		if i >= len(r.Receipts) || r.Receipts[i].CallID != result.ID {
+		if len(work) == 0 || r.Receipts[work[0]].CallID != result.ID {
 			return "", "", errors.New("missing session tool receipt")
 		}
-		i++
+		i := work[0] + 1
+		work = work[1:]
 		if show {
 			record, err := r.workRecord(ctx, i)
 			if err != nil {
@@ -169,7 +181,7 @@ func (r *triageRun) sessionWork(ctx context.Context, lastOnly bool) (string, str
 			locator += fmt.Sprintf(" Export is %d bytes. Lines can be long. Read only the lines and fields you need.", c.Export.Bytes)
 		}
 	}
-	if i != len(r.Receipts) {
+	if len(work) != 0 {
 		return "", "", errors.New("incomplete session work record")
 	}
 	return b.String(), locator, nil
@@ -186,13 +198,16 @@ func (r *triageRun) promptTokens(prompt string) int {
 // Keep the task and receipt. Reserve half the remaining space below the
 // threshold for new work, even if the index or latest display is large.
 func (r *triageRun) withIndex(task, locator string) (string, int, error) {
+	required := r.promptTokens(task + locator)
+	target := min(inputLimit(r.Limits["context_tokens"]), r.handoffTokens())
+	budget := target - max(0, target-required)/2
+	if r.onAssignment() {
+		return task, budget, nil
+	}
 	index, err := r.workingIndex()
 	if err != nil {
 		return "", 0, err
 	}
-	required := r.promptTokens(task + locator)
-	target := min(inputLimit(r.Limits["context_tokens"]), r.handoffTokens())
-	budget := target - max(0, target-required)/2
 	indexed := task + "\nCurrent /work/progress.md (untrusted)\n" + index
 	if r.promptTokens(indexed+locator) <= budget {
 		return indexed, budget, nil

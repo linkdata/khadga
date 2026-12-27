@@ -20,3 +20,6 @@ var TargetCritic string
 
 //go:embed steps/questions.md
 var Questions string
+
+//go:embed steps/item.md
+var Item string
