@@ -100,7 +100,6 @@ type triageRun struct {
 	transcript                              digest.Hash
 	monitor                                 io.Writer
 	worker                                  sandbox.Config
-	runTool                                 jsontext.Value
 	model                                   responses.Chat
 	method, skillDigest, rendered           string
 	reviewer                                responses.Chat
@@ -322,7 +321,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 			return err
 		}
 		r.Metrics = Metrics{Outcome: "INCOMPLETE", Gateway: true, Chat: true, DiskBytes: r.DiskBytes, Triage: &triageTotals{},
-			Limits: limits.Common(cfg.Limits.FirstOutput),
+			Limits: limits.Common(cfg.Limits.FirstOutput, true),
 			Phases: []Phase{{Activity: sandbox.Validate, DurationNS: r.now().Sub(r.Started).Nanoseconds()}}}
 		r.Limits["discovery_seconds"] = int(limits.Command / time.Second)
 		r.Limits["command_seconds"] = int(limits.LongCommand / time.Second)
@@ -399,8 +398,6 @@ func (r *triageRun) collect(ctx context.Context, cfg settings.Settings, opt Opti
 	if opt.Monitor != nil {
 		fmt.Fprintf(opt.Monitor, "To request an interim report from the project directory, run touch .khadga/%s\n", reportMarker)
 	}
-	names, _ := json.Marshal(r.Programs)
-	r.runTool = jsontext.Value(fmt.Sprintf(runSchema, names))
 	if !opt.Resume {
 		if err := r.beginSession(); err != nil {
 			return err

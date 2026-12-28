@@ -122,7 +122,8 @@ func TestTriageVerifiedViews(t *testing.T) {
 		{0, 41, 41, "^28$", "41: 28\n", "41"},
 	} {
 		view, err := x.view(t.Context(), dir, tt.match, tt.start, budget)
-		if err != nil || !strings.Contains(view.Text, tt.want) || !strings.Contains(view.Text, x.SHA256+" complete lines="+tt.complete+"\n") ||
+		if err != nil || !strings.Contains(view.Text, tt.want) || strings.Contains(view.Text, x.SHA256) ||
+			!strings.Contains(view.Text, " complete lines="+tt.complete+"\n") ||
 			len(view.Lines) != tt.last-tt.first+1 || !slices.Equal(view.Complete, view.Lines) {
 			t.Fatalf("preview %+v: %v", view, err)
 		}
@@ -296,7 +297,7 @@ func TestTriageOutputSandbox(t *testing.T) {
 	}
 	cfg := sandbox.Config{
 		Binary: binary, Project: project, Exports: exports, Image: "image.raw", Activity: sandbox.Validate, ProjectMode: true,
-		Args: []string{"triage-worker"}, Stdin: strings.NewReader(`{"program":"od","args":["-An","-tx1","/project/evidence/image.raw"]}`),
+		Args: []string{"triage-worker"}, Stdin: strings.NewReader(`{"command":"od -An -tx1 /project/evidence/image.raw"}`),
 	}
 	x, err := captureTriage(t.Context(), cfg, dir, "turn-001", sandbox.Run)
 	if err != nil || x.Failure != "" {
@@ -307,14 +308,15 @@ func TestTriageOutputSandbox(t *testing.T) {
 	path := filepath.Join(exports.Name(), "turn-001.out")
 	data, readErr := os.ReadFile(path)
 	if err != nil || readErr != nil || strings.TrimSpace(string(data)) != "41 42 43" ||
-		!strings.Contains(got.Text, fmt.Sprintf("success partial=false bytes=%d sha256=%x", len(data), sha256.Sum256(data))) ||
+		x.SHA256 != fmt.Sprintf("%x", sha256.Sum256(data)) ||
+		!strings.Contains(got.Text, fmt.Sprintf("success partial=false bytes=%d ", len(data))) ||
 		!strings.Contains(got.Text, "no lines selected") || len(got.Lines) != 0 {
 		t.Fatalf("%+v %v %v", got, err, readErr)
 	}
 	if _, err := captureTriage(t.Context(), cfg, dir, "turn-001", sandbox.Run); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("duplicate accepted: %v", err)
 	}
-	cfg.Stdin = strings.NewReader(`{"program":"od","args":["missing"]}`)
+	cfg.Stdin = strings.NewReader(`{"command":"od missing"}`)
 	x, err = captureTriage(t.Context(), cfg, dir, "turn-002", sandbox.Run)
 	if err != nil || x.Failure == "" {
 		t.Fatalf("expected failure %+v: %v", x, err)

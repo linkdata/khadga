@@ -34,10 +34,10 @@ Khadga probes [known commands](../internal/assessment/triage_command.go)
 in the analysis sandbox without mounting evidence or project files.
 Before hashing the image, it prints how many commands passed out of all
 those checked and gives the model the list of available commands. A successful
-probe does not guarantee support for a filesystem or plugin. The model
-can call listed programs directly, run `python3 -c`, or use `bash -c` with any
-installed utility on the sandbox's `PATH`. Bash enables `pipefail` by
-default. In the shell, `python` resolves to `python3` when available.
+probe does not guarantee support for a filesystem or plugin. Bash is
+required. The model can use any installed utility on the sandbox's
+`PATH`, including tools outside the discovery list. In the shell,
+`python` resolves to `python3` when available.
 Never execute code recovered from evidence.
 
 The optional [`sandbox.kit`](settings.md#forensic-tool-kit) setting selects
@@ -70,27 +70,29 @@ every OS dependency or command invoked by a script.
 
 ### Triage commands and exports
 
-The triage analyst uses `run`. It takes `program` and an
-array of literal `args`. The model can call it once per turn with up to
-1 MiB of JSON arguments. Linux limits each argument, including a `bash -c`
-script, to 32 pages including the terminating NUL. Khadga returns a tool
-error for oversized commands so the model can split a write across calls.
+The triage analyst calls `run` with a single `command` string.
+Khadga passes it as one script to `bash -o pipefail -c --` inside the
+sandbox. The model can call it once per turn with up to 1 MiB of JSON.
+Linux limits the script to 32 pages including the terminating NUL.
+Khadga returns a tool error for oversized commands so the model can
+split a write across calls.
 Each call starts in `/work`, the only writable
 directory that persists across calls. Use absolute paths to read the
 image at `/project/evidence/image.raw`, committed outputs in
 `/project/case/exports/` and critiques in `/project/case/reviews/`.
 The worker's read-only `/project/case/exports.tsv` lists each output's
-status, program, size and SHA-256.
+status and size. The private checkpoint retains each export's SHA-256
+digest for verification.
 For example, this call counts lines in the first export.
 
 ```json
-{"program":"bash","args":["-c","wc -l < /project/case/exports/turn-001.out"]}
+{"command":"wc -l < /project/case/exports/turn-001.out"}
 ```
 
 An ordinary repeat runs again because `/work` can change. A nonempty
 `match` or `start` greater than one can reuse the latest successful
-export for the same program and arguments. Check the command and exit status
-when interpreting partial output.
+export for the identical command string. These options select output
+lines and are never passed to Bash.
 
 Tool discovery has 15 minutes. A triage command has up to four hours
 and 128 MiB of combined stdout and stderr. A command timeout produces
@@ -144,7 +146,7 @@ across compaction and interruption.
 The [procedure](../skills/dfir-investigation/steps) and
 [reference guides](../skills/dfir-investigation/references) are available
 on demand. For example, call `run` with
-`{"program":"cat","args":["/skills/dfir-investigation/references/survey.md"]}`.
+`{"command":"cat /skills/dfir-investigation/references/survey.md"}`.
 The [Windows guide](../skills/dfir-investigation/references/windows.md)
 links to [session analysis](../skills/dfir-investigation/references/windows-sessions.md)
 and [file history](../skills/dfir-investigation/references/windows-files.md).
@@ -188,6 +190,13 @@ Khadga asks the analyst for a short working note with tools disabled.
 It can compact earlier to leave reply space or avoid sending a serialized
 request over 16 MiB. The opening prompt can exceed the soft threshold. See
 [triage context windows](settings.md#triage-context-windows).
+
+Chat Completions limits each server-sent event to 1 MiB. The 16 MiB
+reply budget covers decoded text, returned reasoning, tool name, call
+ID and arguments together. Repeated identifiers count once. The
+per-turn `stream_bytes` metric includes all framing and keepalives.
+Only new output resets the inactivity timer. The limits section in
+metrics records the decoded budget as `chat_content_bytes`.
 
 A compaction keeps the current assignment.
 The session number identifies the active conversation. Each compaction

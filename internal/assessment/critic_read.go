@@ -51,8 +51,7 @@ func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBu
 		}
 		budget.readOnly = true
 		budget.header = fmt.Sprintf("Work %d %s\n", i+1, command)
-		// A short command can still crowd out a record once the status,
-		// digest and continuation notice are included.
+		// Leave room for the status, record and continuation notice.
 		half := outputBudget{Bytes: budget.Bytes / 2, Tokens: budget.Tokens / 2}
 		if half.fits(budget.header) {
 			v, err := c.Export.view(ctx, r.exports, q.Match, q.Start, budget)
@@ -60,7 +59,7 @@ func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBu
 				return v.Text, err
 			}
 		}
-		budget.header = fmt.Sprintf("Work %d %s (arguments omitted for size)\n", i+1, c.Request.Program)
+		budget.header = fmt.Sprintf("Work %d (command omitted for size)\n", i+1)
 		v, err := c.Export.view(ctx, r.exports, q.Match, q.Start, budget)
 		return v.Text, err
 	}

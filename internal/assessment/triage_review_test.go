@@ -119,7 +119,7 @@ func TestSandboxDFIRReviewFiles(t *testing.T) {
 		t.Skip("requires Linux namespaces")
 	}
 	command := func(id, script string) string {
-		return fmt.Sprintf(`@%s|{"program":"bash","args":["-c",%q]}`, id, "set -eu\n"+script)
+		return fmt.Sprintf(`@%s|{"command":%q}`, id, "set -eu\n"+script)
 	}
 	x := newTriageTrial(t,
 		command("original", `mkdir notes

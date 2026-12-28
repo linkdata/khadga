@@ -79,9 +79,13 @@ type frames struct {
 	stats  *Stats
 }
 
-func newFrames(r io.Reader, stats *Stats) frames {
-	body := &io.LimitedReader{R: r, N: limits.StreamBytes}
-	return frames{body: body, reader: bufio.NewReaderSize(body, limits.EventBytes), stats: stats}
+func newFrames(r io.Reader, stats *Stats, wireLimit int64) frames {
+	var body *io.LimitedReader
+	if wireLimit > 0 {
+		body = &io.LimitedReader{R: r, N: wireLimit}
+		r = body
+	}
+	return frames{body: body, reader: bufio.NewReaderSize(r, limits.EventBytes), stats: stats}
 }
 
 // Count wire bytes, including comments and framing. Only a blank line
@@ -101,7 +105,7 @@ func (f frames) next() (string, []byte, error) {
 		if err == bufio.ErrBufferFull || size > limits.EventBytes {
 			return "", nil, ErrEventLimit
 		}
-		if err == io.EOF && f.body.N == 0 {
+		if err == io.EOF && f.body != nil && f.body.N == 0 {
 			return "", nil, ErrStreamLimit
 		}
 		if err != nil {
@@ -155,7 +159,7 @@ func readStream(r io.Reader, progress func()) ([]jsontext.Value, error) {
 }
 
 func readMeasuredStream(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, error) {
-	stream := newFrames(r, stats)
+	stream := newFrames(r, stats, limits.StreamBytes)
 	items := make(map[int]*partialItem)
 	var responseID string
 	for {

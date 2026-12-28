@@ -103,7 +103,9 @@ log show which lookups it omits. The full exchanges remain in the log.
 50%, a 65,536-token window triggers automatic compaction after a tool
 result brings the estimated next input to 32,768 tokens. Khadga
 also reserves room for a reply. A separate 16 MiB ceiling protects
-the relay if a serialized request grows too large.
+the relay if a serialized request grows too large. For incoming chat,
+Khadga limits each event to 1 MiB and the combined decoded reply to
+16 MiB. Framing counts toward each event and the wire-size metric.
 Leave room for replies and estimation error. Practice exercises use
 separate limits.
 

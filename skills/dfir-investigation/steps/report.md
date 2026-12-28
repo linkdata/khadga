@@ -11,10 +11,22 @@ is missing, follow `/skills/dfir-investigation/steps/collection.md`
 now. A review of the target list or an individual finding cannot tell
 you what the investigation missed.
 
-Choose one material claim in `/work/progress.md`. Reopen the decisive
-lines. Verify command success, subject, time and outcome. Test the
-strongest contrary evidence. If a critic already checked the same
-claim on the same evidence, reuse that review.
+**Print the results you need to preserve** with
+`grep -nF 'Keep —' /work/progress.md`. Compare with the answered
+questions and coverage corrections. If any results are missing,
+recover them from the notes. Refresh the export after edits.
+
+Take one result at a time. Reopen the decisive lines. Verify command
+success, subject, time and outcome. Test the strongest contrary
+evidence. Reuse an existing review of the same claim and evidence.
+
+**What does the record actually show?** Write that observation first.
+For a causal claim, identify what links the actor, action and result.
+Could the same records exist if something else caused the result?
+If so, explain why one account fits better or leave the cause open.
+Timing can support order. A status code can show an outcome.
+Neither establishes intent. Deletion alone cannot show irreversible
+loss. Leave unexamined contents unknown.
 
 For an unresolved link that could change the conclusion, **call
 `review`** with just this claim, its limits and citations. For example,
@@ -32,27 +44,31 @@ Repeat for each remaining material finding.
 
 Now read `/skills/findings-report/SKILL.md` and
 `/skills/findings-report/report-template.md`. Save a regular UTF-8
-file in `/work`. Lead with the short answer. Distinguish investigative
-questions from the examiner's brief. Include incident sections when
-relevant. Compare each answer in `/work/progress.md` with the findings.
-Build the timeline from the checked sequences in your notes. Show
-failures, retries, session boundaries and last known state. Mark
-clock changes and gaps. Redact secrets. Leave missing administrative
-details explicit.
+file in `/work`. Distinguish investigative questions from the examiner's
+brief. Redact secrets. Leave missing administrative details explicit.
 
-Attach the saved draft once for a **whole-report review**.
-Ask about missing answers, unsupported links, contradictions and limits
-lost in the summary.
+1. **Write the findings first.** For each current `Keep —` line,
+   locate the finding or gap that preserves it. Restore any missing
+   exception, decisive value or qualification with its citation.
+2. Build the timeline from recorded events. Show failures and retries,
+   session boundaries, clock changes, gaps and last known state.
+3. Answer each question from its findings. **Write the short answer
+   last and place it first.** If shortening a claim drops the condition
+   that makes it true, narrow it or leave it out of the summary.
+
+Attach the saved draft once for a **whole-report review**. Give the
+critic the export number of the current `Keep —` lines. Ask which
+exceptions went missing or which conclusions grew stronger.
 If the draft cannot fit, send sections separately and a concise
 synthesis for the overall check. Explain any review gaps.
 
 ## Submit the draft
 
 Test objections and suggested citations against the records.
-**Apply corrections everywhere**, including the summary and timeline.
-Read the summary against the timeline in order. For each “before”,
-“after” or causal claim, point to both events and the link. Narrow
-the wording if only overlap or a possible explanation is supported.
+**Apply corrections everywhere.** Read the headings, answers, summary
+and timeline on their own. Does each verb still match the evidence?
+If a finding says “may have triggered”, keep that uncertainty wherever
+the link appears. A caveat elsewhere cannot qualify a claim of fact.
 Describe reviews performed, remaining gaps and disagreements.
 Verify wording and citation fixes directly against the records.
 For a material change, send only the changed claim, its citations

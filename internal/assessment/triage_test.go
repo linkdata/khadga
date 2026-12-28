@@ -25,7 +25,7 @@ func TestSandboxBlindTriage(t *testing.T) {
 	}
 	const draft = "Offsets 0 and 1 contain 41 and 42. Offset 2 remains unchecked."
 	const ready = "Prepared the inventory for examination."
-	for _, mode := range []string{"success", "interrupted", "changed", "unavailable", "no calls"} {
+	for _, mode := range []string{"success", "interrupted", "changed", "invalid", "no calls"} {
 		t.Run(mode, func(t *testing.T) {
 			dir := projectWith(t, map[string]string{"evidence/examiner-only.img": "ABC", "brief.md": "do not send hints"})
 			ctx, cancel := context.WithCancel(t.Context())
@@ -43,12 +43,10 @@ func TestSandboxBlindTriage(t *testing.T) {
 						Function struct {
 							Name       string `json:"name"`
 							Parameters struct {
-								Properties struct {
-									Program struct {
-										Enum []string `json:"enum"`
-									} `json:"program"`
-								} `json:"properties"`
+								Properties map[string]any `json:"properties"`
+								Required   []string       `json:"required"`
 							} `json:"parameters"`
+							Description string `json:"description"`
 						} `json:"function"`
 					} `json:"tools"`
 				}
@@ -59,20 +57,21 @@ func TestSandboxBlindTriage(t *testing.T) {
 				if got := body.Tools[0].Function.Name; got != "run" {
 					t.Errorf("unexpected model function %q in blind triage", got)
 				}
-				programs := body.Tools[0].Function.Parameters.Properties.Program.Enum
-				if !slices.Contains(programs, "bash") {
-					t.Error("expected bash as a program for run")
+				run := body.Tools[0].Function
+				if !strings.Contains(run.Description, "bash -o pipefail -c") || !slices.Equal(run.Parameters.Required, []string{"command"}) ||
+					len(run.Parameters.Properties) != 3 || run.Parameters.Properties["command"] == nil || run.Parameters.Properties["start"] == nil || run.Parameters.Properties["match"] == nil {
+					t.Error("expected a Bash command and optional start and match")
 				}
 				if body.Effort != "max" {
 					t.Errorf("reasoning effort = %q, want max", body.Effort)
 				}
-				want := "Evidence image: /project/evidence/image.raw\nPrograms for the run function: " + strings.Join(programs, ", ")
+				want := "Evidence image: /project/evidence/image.raw\nDetected tools (other installed commands may work): bash, "
 				n := requests.Add(1) - 1 // The first request maps targets.
 				if mode == "interrupted" && n == 3 {
 					n = 2 // Resume with the same durable command and tool result.
 				}
 				prompt := body.Messages[0].Content
-				if !slices.Contains(programs, "od") || body.Messages[0].Role != "user" || !strings.HasPrefix(prompt, want+"\n") || !strings.Contains(prompt, "/work/progress.md") {
+				if !strings.Contains(prompt, ", od, ") || body.Messages[0].Role != "user" || !strings.HasPrefix(prompt, want) || !strings.Contains(prompt, "/work/progress.md") {
 					t.Errorf("unexpected model input %+v", body.Messages)
 				}
 				if n == 0 {
@@ -105,11 +104,10 @@ func TestSandboxBlindTriage(t *testing.T) {
 						t.Error("expected a fresh session with tool access")
 					}
 					if mode != "no calls" {
-						program := "od"
-						if mode == "unavailable" {
-							program = "unknown"
+						args := readByte(offset)
+						if mode == "invalid" {
+							args = `{"command":""}`
 						}
-						args := fmt.Sprintf(`{"program":%q,"args":["-An","-v","-tx1","-j","%d","-N","1","/project/evidence/image.raw"]}`, program, offset)
 						fmt.Fprintf(w, `data: {"id":"a","choices":[{"index":0,"delta":{"reasoning_content":%q,"tool_calls":[{"index":0,"type":"function","id":"same-call-id","function":{"name":"run","arguments":%q}}]},"finish_reason":"tool_calls"}]}`+"\n\n", reasoning, args)
 						if mode == "success" && n == 1 {
 							fmt.Fprint(w, `data: {"id":"a","choices":[],"usage":{"prompt_tokens":32767,"completion_tokens":10}}`+"\n\n")
@@ -131,7 +129,7 @@ func TestSandboxBlindTriage(t *testing.T) {
 						answer = "Offset 0 contains 41."
 						break
 					}
-					if mode == "unavailable" {
+					if mode == "invalid" {
 						line = "not executed"
 					}
 					if len(m) < 3 || m[1].Reasoning != reasoning || m[2].Role != "tool" || !strings.Contains(m[2].Content, line) {
@@ -198,7 +196,7 @@ func TestSandboxBlindTriage(t *testing.T) {
 				if again, err := sandboxTriageFixture(t.Context(), dir, cfg, opt); err != nil || again.Outcome != "TRIAGE_DRAFT" || requests.Load() != wantRequests || chat != readProject(t, dir, ".khadga/chat.jsonl") {
 					t.Fatal("overwrote completed triage")
 				}
-			} else if mode == "no calls" || mode == "unavailable" {
+			} else if mode == "no calls" || mode == "invalid" {
 				if err != nil || got.Outcome != "TRIAGE_DRAFT" || got.Triage.Executions != 0 {
 					t.Fatalf("unreviewed draft: %v", err)
 				}

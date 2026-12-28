@@ -62,7 +62,7 @@ func (s *session) startClocks(start time.Time, heavy, noCase bool) {
 }
 
 func (cfg runConfig) snapshot(item, assessment time.Duration) map[string]int {
-	return limits.Snapshot(item, assessment, time.Duration(cfg.model.FirstOutputNS), cfg.model.Turns)
+	return limits.Snapshot(item, assessment, time.Duration(cfg.model.FirstOutputNS), cfg.model.Turns, false)
 }
 
 func (r record) validLimits(cfg runConfig) bool {

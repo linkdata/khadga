@@ -71,7 +71,7 @@ func (r *triageRun) progressText() string {
 		b.WriteString("No commands recorded.\n")
 		return b.String()
 	}
-	b.WriteString("| Work | Session | Program | Export | Result |\n|---|---|---|---|---|\n")
+	b.WriteString("| Work | Session | Export | Result |\n|---|---|---|---|\n")
 	for i, work := range r.Receipts {
 		result := "completed"
 		switch {
@@ -82,7 +82,7 @@ func (r *triageRun) progressText() string {
 		case work.Export.Guide:
 			result = "guide"
 		}
-		fmt.Fprintf(&b, "| %d | %d | `%s` | [%s](exports/%s.out) | %s |\n", i+1, work.Session, work.Request.Program, work.Export.ID, work.Export.ID, result)
+		fmt.Fprintf(&b, "| %d | %d | [%s](exports/%s.out) | %s |\n", i+1, work.Session, work.Export.ID, work.Export.ID, result)
 	}
 	return b.String()
 }

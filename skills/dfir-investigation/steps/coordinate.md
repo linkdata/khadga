@@ -21,8 +21,9 @@ to choose one.
 
 3. **Record the answer before delegating again.** Check the decisive
    lines using `/skills/dfir-investigation/references/records.md`.
-   Save the result or blocker and citations beside the check. Update
-   the relevant box now. Print the edit and next open question.
+   Save material results, exceptions and blockers as cited `Keep —`
+   lines in `/work/progress.md`, including checks you settled yourself.
+   Update the relevant box now. Print the edit and next open question.
    For safe edits read `/skills/dfir-investigation/references/checks.md`.
 
 ## STOP before changing topics

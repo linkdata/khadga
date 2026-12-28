@@ -26,6 +26,7 @@ type entry struct {
 	ID      string `json:"call_id,omitempty"`
 	Name    string `json:"name,omitempty"`
 	Path    string `json:"path,omitempty"`
+	Failure string `json:"failure,omitempty"`
 	Content string `json:"content"`
 }
 
@@ -230,8 +231,21 @@ func displayEvent(monitor io.Writer, event chatEvent) error {
 		return r
 	}, e.Content)
 	label := strconv.QuoteToASCII(strings.TrimSpace(strings.TrimSpace(e.Role+" "+e.Name) + " " + e.Path))
+	label = label[1 : len(label)-1]
+	switch {
+	case e.Role == "draft_intent":
+		text = "Saving the report draft."
+	case e.Role == "call_rejected":
+		label = "not executed · " + label
+	case e.Failure != "":
+		status := strconv.QuoteToASCII(e.Failure)
+		label += " · " + status[1:len(status)-1]
+		if e.Failure == "exit status 141" {
+			label += " (possible SIGPIPE, a pipe reader may have closed early)"
+		}
+	}
 	_, err := fmt.Fprintf(monitor, "[%s #%d] %s · session %d · turn %d · %s\n    %s\n",
 		event.Time.UTC().Format("15:04:05Z"), event.Sequence, event.Activity, event.Session, e.Turn,
-		label[1:len(label)-1], strings.ReplaceAll(text, "\n", "\n    "))
+		label, strings.ReplaceAll(text, "\n", "\n    "))
 	return err
 }

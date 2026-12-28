@@ -31,7 +31,7 @@ func (r *triageRun) assignmentPrompt(raw string) (string, error) {
 		return "", errors.New("assign requires a single question from the lead investigator")
 	}
 	prompt := r.taskPrompt(investigation.Item + "\nQuestion from the lead investigator\n" + q.Question)
-	body, err := r.model.Request(triageHistory(prompt), []jsontext.Value{r.runTool}, "")
+	body, err := r.model.Request(triageHistory(prompt), []jsontext.Value{jsontext.Value(runSchema)}, "")
 	if err != nil || len(body) > maxRequestBytes || estimateTokens(string(body)) > inputLimit(r.Limits["context_tokens"]) {
 		return "", errors.New("assignment exceeds the model context or request size, send a smaller question")
 	}

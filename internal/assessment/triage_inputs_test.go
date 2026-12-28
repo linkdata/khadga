@@ -21,7 +21,7 @@ func TestTriageAllExports(t *testing.T) {
 			if cfg.Exports == nil || cfg.Reviews == nil || strings.Count(string(cfg.ExportIndex), "\n") != len(x.executed)+1 {
 				t.Fatal("expected one index entry per completed export")
 			}
-			want := "file\tstatus\tprogram\tbytes\tsha256\nturn-001.out\tsuccess\tod\t4\t" + hash(" 41\n") + "\n"
+			want := "file\tstatus\tbytes\nturn-001.out\tsuccess\t4\n"
 			if len(x.executed) == 1 && string(cfg.ExportIndex) != want {
 				t.Fatalf("unexpected export index: %s", cfg.ExportIndex)
 			}

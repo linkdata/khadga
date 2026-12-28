@@ -16,6 +16,8 @@ secrets before saving or displaying data.
 2. **Before each command, what is still missing?** Reuse saved
    records and extracts, especially after compaction. Save large
    output in a distinct file in `/work`. Check status and size.
+   Hash a working file only if comparing bytes could settle the
+   question. Skip checksums of notes and reuse hashes for unchanged files.
    Show only the deciding rows with identifiers and times. For
    reader issues see `/skills/dfir-investigation/references/examine.md`.
 3. Verify the match against the original records. For a link, show
@@ -23,8 +25,23 @@ secrets before saving or displaying data.
    feasible alternative for this same question. A missing record
    only tells you what was absent from the coverage you checked.
 
-**STOP** when resolved or blocked. Return a short paragraph with the
-answer, successful export lines, limits and reusable path. Skip new
-leads, full tables and reports. For example, “Request 8 was accepted
-(turn-014:6). Acceptance alone cannot show completion. Extract in
-/work/requests.jsonl.”
+Distinguish a saved setting from when it took effect, and a file's
+metadata from its contents.
+
+**Before returning, look for the exception.** In the records for
+this question, which attempt, outcome or intermediate change would
+disappear in a total or a description of the final state?
+
+**STOP** when resolved or blocked. Return the answer and any such
+exception, each with its own successful export lines. Include the
+decisive values, limits and reusable path. Skip new leads and tables.
+
+**If the link is inferred**, separate what the records show from
+what might explain it. Give the best competing explanation and the
+check that distinguishes them, or say what evidence is missing.
+
+> Observed — The scheduler accepted a restart request for service A
+> (turn-014:6). A restarted ten seconds later (turn-015:9).
+> Inferred — The request may explain the restart. A watchdog could
+> also have triggered it. The service log lacks the caller's identity.
+> Extract in /work/restarts.jsonl.

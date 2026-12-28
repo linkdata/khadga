@@ -22,7 +22,7 @@ func savedRecords(t *testing.T, data ...string) *triageRun {
 		if err := os.WriteFile(filepath.Join(dir.Name(), x.ID+".out"), []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		q := triageRequest{triageCommand: triageCommand{"bash", []string{"-c", "cat /project/evidence/image.raw"}}, Match: "^shown"}
+		q := triageRequest{triageCommand: triageCommand{"cat /project/evidence/image.raw"}, Match: "^shown"}
 		r.Receipts = append(r.Receipts, triageReceipt{Request: q, Export: x})
 	}
 	return r
@@ -30,7 +30,8 @@ func savedRecords(t *testing.T, data ...string) *triageRun {
 
 func TestReadRecord(t *testing.T) {
 	const raw = "shown\nfiltered\nother\nfiltered again\n"
-	r := savedRecords(t, raw, "guide text\n", "short read\npartial result\nerror\n")
+	explicit := "sha256=" + hash("sample")
+	r := savedRecords(t, raw, "guide text\n", "short read\npartial result\nerror\n", explicit+"\n")
 	r.Receipts[1].Export.Guide = true
 	r.Receipts[2].Export.Failure = "exit status 1"
 	reused := r.Receipts[0]
@@ -43,7 +44,7 @@ func TestReadRecord(t *testing.T) {
 		skip string
 	}{
 		{`{"file":"{}"}`, []string{"Invalid record lookup.", "Omit file to list exports"}, "turn-001.out"},
-		{`{}`, []string{"turn-001.out\tsuccess\tbash\t", "turn-002.out\tguide", "turn-003.out\tfailed/partial"}, "filtered"},
+		{`{}`, []string{"turn-001.out\tsuccess\t", "turn-002.out\tguide", "turn-003.out\tfailed/partial"}, "filtered"},
 		{`{"file":"","match":"guide"}`, []string{"turn-002.out"}, "turn-001.out"},
 		{`{"end":2}`, []string{"turn-001.out"}, "turn-002.out"},
 		{`{"file":"turn-001","match":"filtered","end":1}`, []string{"no lines selected in range", "Omit line bounds"}, "2: filtered"},
@@ -53,12 +54,13 @@ func TestReadRecord(t *testing.T) {
 		{`{"file":"turn-001","start":5}`, []string{"no lines selected"}, "Omit line bounds"},
 		{`{"file":"turn-001","start":2,"end":3,"match":"^filtered"}`, []string{"complete lines=2\n", "2: filtered"}, "4: filtered again"},
 		{`{"file":"turn-003","start":2,"end":2}`, []string{"partial=true", "Cite only the failure or limitation", "2: partial result"}, "3: error"},
-		{`{"file":"turn-001","match":"^filtered","start":3}`, []string{`Work 1 {"program":"bash","args"`, "success", "sha256=" + hash(raw), "4: filtered again"}, "2: filtered"},
+		{`{"file":"turn-001","match":"^filtered","start":3}`, []string{`Work 1 {"command"`, "success", "4: filtered again"}, "2: filtered"},
 		{`{"file":"turn-002.out"}`, []string{"case/exports/turn-002.out", "skill", "1: guide text"}, "filtered"},
+		{`{"file":"turn-004"}`, []string{"1: " + explicit}, hash(explicit + "\n")},
 		{`{"file":"/project/case/exports/turn-003.out","start":2,"match":"result"}`, []string{"failed", "partial=true", "2: partial result"}, "1: short read"},
 	} {
 		got, err := r.readRecord(t.Context(), tt.args, budget)
-		if err != nil || !budget.fits(got) || strings.Contains(got, tt.skip) || strings.Count(got, "turn-001.out") > 1 {
+		if err != nil || !budget.fits(got) || strings.Contains(got, tt.skip) || strings.Contains(got, hash(raw)) || strings.Count(got, "turn-001.out") > 1 {
 			t.Fatalf("%s: %q, %v", tt.args, got, err)
 		}
 		for _, want := range tt.want {
@@ -74,7 +76,7 @@ func TestReadRecordPages(t *testing.T) {
 	data[0] = strings.Repeat("diagnostic\n", 70)
 	r := savedRecords(t, data...)
 	r.Receipts[0].Export.Failure = "exit status 1"
-	r.Receipts[0].Request.Args[1] = strings.Repeat("long script", 512)
+	r.Receipts[0].Request.Command = strings.Repeat("long script", 512)
 	budget := outputBudget{Bytes: 512, Tokens: 256}
 	page, err := r.readRecord(t.Context(), `{"file":"turn-001","start":5,"end":65}`, budget)
 	if err != nil || !strings.Contains(page, "continue with start=") || !strings.Contains(page, " end=65]") {
@@ -105,7 +107,7 @@ func TestReadRecordFailedCommandFits(t *testing.T) {
 	r.Receipts[0].Export.Failure = errTriageOutputLimit.Error()
 	budget := outputBudget{Bytes: 512, Tokens: 256}
 	for _, size := range []int{130, 184} {
-		r.Receipts[0].Request.Args[1] = strings.Repeat("x", size)
+		r.Receipts[0].Request.Command = strings.Repeat("x", size)
 		page, err := r.readRecord(t.Context(), `{"file":"turn-001.out","start":100,"end":200}`, budget)
 		if err != nil || !budget.fits(page) || !strings.Contains(page, "100: diagnostic") ||
 			!strings.Contains(page, "Cite only the failure or limitation") || !strings.Contains(page, "continue with start=") {

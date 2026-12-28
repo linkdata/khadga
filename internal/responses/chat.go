@@ -5,8 +5,11 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"fmt"
 	"io"
 	"strings"
+
+	"github.com/linkdata/khadga/internal/limits"
 )
 
 // Chat replays one call and its result per tool turn.
@@ -16,6 +19,8 @@ type Chat struct{ *Client }
 type ChatError string
 
 const ErrEmptyChat ChatError = "empty chat response"
+
+var ErrChatLimit = ChatError(fmt.Sprintf("model reply exceeded %d MiB of decoded chat content", limits.ChatBytes>>20))
 
 func (e ChatError) Error() string { return string(e) }
 
@@ -136,7 +141,7 @@ func (c Chat) marshalRequest(messages, functions []any, decision string) ([]byte
 	return json.Marshal(request, json.Deterministic(true))
 }
 
-// Send applies the context limit and streams one prepared chat request.
+// Send applies the request byte limit and streams one prepared chat request.
 func (c Chat) Send(ctx context.Context, body []byte) ([]jsontext.Value, error) {
 	return c.post(ctx, "/v1/chat/completions", body, readChat)
 }
@@ -185,7 +190,7 @@ type chunk struct {
 // Require a single coherent choice, its matching finish reason and the
 // stream terminator. A bare [DONE] never authorizes a write.
 func readChat(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, error) {
-	stream := newFrames(r, stats)
+	stream := newFrames(r, stats, 0)
 	var id, finish, kind string
 	var text, reasoning, args strings.Builder
 	var call chatCall
@@ -234,20 +239,28 @@ func readChat(r io.Reader, progress func(), stats *Stats) ([]jsontext.Value, err
 		if choice.Index == nil || *choice.Index != 0 || (d.Role != "" && d.Role != "assistant") || d.Refusal != "" || d.Legacy != nil || len(d.Calls) > 1 {
 			return nil, ChatError("invalid chat delta")
 		}
-		text.WriteString(d.Text)
-		reasoning.WriteString(d.Reasoning)
-		meaningful := d.Text != "" || d.Reasoning != ""
+		var arguments string
+		before := len(call.ID) + len(call.Name)
 		if len(d.Calls) == 1 {
 			part := d.Calls[0]
 			if part.Index == nil || *part.Index != 0 || !bind(&call.ID, part.ID) || !bind(&kind, part.Type) || !bind(&call.Name, part.Function.Name) {
 				return nil, ChatError("conflicting chat tool")
 			}
 			call.Type = "function_call"
-			args.WriteString(part.Function.Arguments)
-			meaningful = meaningful || part.ID != "" || part.Function.Name != "" || part.Function.Arguments != ""
+			arguments = part.Function.Arguments
 		}
+		// Count only retained bytes. Gateways may repeat the tool identity
+		// and send a separate JSON envelope for every token.
+		identity := len(call.ID) + len(call.Name)
+		added := len(d.Text) + len(d.Reasoning) + len(arguments)
+		if text.Len()+reasoning.Len()+args.Len()+identity+added > limits.ChatBytes {
+			return nil, ErrChatLimit
+		}
+		text.WriteString(d.Text)
+		reasoning.WriteString(d.Reasoning)
+		args.WriteString(arguments)
 		finish = choice.Finish
-		if meaningful || finish != "" {
+		if added > 0 || identity > before || finish != "" {
 			progress()
 		}
 	}

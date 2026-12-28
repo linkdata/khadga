@@ -138,7 +138,7 @@ func (s *run) execute(ctx context.Context, root, guest string, cfg settings.Sett
 		ReasoningEffort: cfg.Model.ReasoningEffort,
 		Turns:           cfg.Limits.Turns, FirstOutput: int64(cfg.Limits.FirstOutput),
 	}
-	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns)
+	s.Limits = limits.Snapshot(cfg.Limits.Item, limits.Case, cfg.Limits.FirstOutput, cfg.Limits.Turns, opt.Chat)
 	s.Limits["calls"] = editCalls
 	s.Revision = hash(fmt.Sprintf("%q%q%q%q%q%q%q%q%q%#v%#v", probePrompt, probeReview, brief, coverageRequest,
 		reportRequest, reviewRequest, promptFormat, bashPrompt, editPrompt, cfg.Model, cfg.Limits))

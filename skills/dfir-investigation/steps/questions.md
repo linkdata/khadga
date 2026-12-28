@@ -36,11 +36,16 @@ the survey in `/work/progress.md`.
    `/skills/dfir-investigation/steps/coordinate.md` and the matching
    platform guide named in `/skills/dfir-investigation/SKILL.md`.
    Investigate the cause and any later changes separately.
-2. **Update `/work/progress.md` BEFORE the next assignment.** Print
-   the saved result, decisive export lines, limits and next open
-   question. Revisit the coverage boxes as you go.
+2. **Update `/work/progress.md` BEFORE the next assignment.** Write
+   a short `Keep —` line for each material result or exception.
+   Put the observation, exact citations and limits on the same line.
+   Label inferred links and name the alternative. Revise corrections
+   in place. Print the edit and next question.
+
+   > Keep — Job A failed at 09:12 (turn-008:4). Retry accepted at 09:16 (turn-011:2). Completion unknown.
 3. Before drafting, follow `/skills/dfir-investigation/steps/collection.md`
-   for coverage review. Your own text reply ends the investigation.
+   for coverage review. Keep using tools until submission. A plain
+   text reply would end the investigation early.
 
 ## Sources
 
@@ -51,6 +56,7 @@ the survey in `/work/progress.md`.
 - [ ] File changes, deleted items and earlier names
 - [ ] User activity, application history and downloads
 - [ ] Devices, network activity and access controls
+- [ ] One service at a time, check firewall, listener or policy changes before its first observed inbound use. Record the interval, result and gaps.
 - [ ] Security alerts, responses and loss of visibility
 - [ ] Match each material attempt or session to its outcome and related changes
 - [ ] Independent coverage review of progress.md

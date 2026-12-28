@@ -38,7 +38,7 @@ types = json.loads(lzma.decompress(data))["user_types"]
 assert types["files_struct"]["size"] > 0
 print("verified files_struct")
 PY`
-	raw, err := json.Marshal(triageCommand{Program: "bash", Args: []string{"-c", script, "build-test", tag}})
+	raw, err := json.Marshal(triageCommand{Command: "set -- " + tag + "\n" + script})
 	if err != nil {
 		t.Fatal(err)
 	}

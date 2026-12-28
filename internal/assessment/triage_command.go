@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -39,30 +38,28 @@ func WorkerCommand(name string) func() error {
 }
 
 type triageCommand struct {
-	Program string   `json:"program"`
-	Args    []string `json:"args"`
+	Command string `json:"command"`
 }
 
-func (c triageCommand) valid() bool {
-	if !slices.Contains(triagePrograms, c.Program) || c.Args == nil {
-		return false
+func (c triageCommand) validate() error {
+	if !nonblank(c.Command) || strings.IndexByte(c.Command, 0) >= 0 {
+		return errors.New("command must contain a Bash script without NUL bytes")
 	}
-	for _, arg := range c.Args {
-		if arg == "" || strings.IndexByte(arg, 0) >= 0 {
-			return false
-		}
+	// Linux MAX_ARG_STRLEN includes the terminating NUL.
+	if limit := 32 * os.Getpagesize(); len(c.Command) >= limit {
+		return fmt.Errorf("command exceeds %d bytes, split the script into smaller calls", limit-1)
 	}
-	return true
+	return nil
 }
 
 const maxTriageCommand = 1 << 20
 
 func decodeTriageCommand(data []byte) (triageCommand, error) {
 	var c triageCommand
-	if len(data) > maxTriageCommand || json.Unmarshal(data, &c, json.RejectUnknownMembers(true)) != nil || !c.valid() {
+	if len(data) > maxTriageCommand || json.Unmarshal(data, &c, json.RejectUnknownMembers(true)) != nil {
 		return triageCommand{}, errors.New("invalid triage command")
 	}
-	return c, nil
+	return c, c.validate()
 }
 
 // Replace the worker with the requested process in the offline analysis namespace.
@@ -78,7 +75,7 @@ func triageWorker() error {
 	if err != nil {
 		return err
 	}
-	cmd := c.command(false)
+	cmd := c.command()
 	if cmd.Err != nil {
 		return cmd.Err
 	}
@@ -116,7 +113,7 @@ func triageTools() error {
 		return err
 	}
 	for _, name := range triagePrograms {
-		cmd := triageCommand{Program: name}.command(true)
+		cmd := probeCommand(name)
 		if cmd.Run() != nil {
 			continue
 		}
@@ -171,25 +168,23 @@ func hashToolPath(h io.Writer, root string) error {
 	})
 }
 
-func (c triageCommand) command(probe bool) *exec.Cmd {
-	args := c.Args
-	if probe {
-		flag := "--help"
-		switch c.Program {
-		case "bash", "python3", "od", "strings", "dwarf2json", "tcpdump", "clamscan":
-			flag = "--version"
-		case "file":
-			flag = "/khadga"
-		case "isf_type_hunt.sh":
-			flag = "/dev/null"
-		case "mmls", "fsstat", "fls", "istat", "icat", "ifind", "ffind", "ils":
-			flag = "-V"
-		}
-		args = []string{flag}
-	} else if c.Program == "bash" {
-		args = append([]string{"-o", "pipefail"}, args...)
+func (c triageCommand) command() *exec.Cmd {
+	return exec.Command("bash", "-o", "pipefail", "-c", "--", c.Command)
+}
+
+func probeCommand(name string) *exec.Cmd {
+	flag := "--help"
+	switch name {
+	case "bash", "python3", "od", "strings", "tcpdump", "dwarf2json", "clamscan":
+		flag = "--version"
+	case "file":
+		flag = "/khadga"
+	case "isf_type_hunt.sh":
+		flag = "/dev/null"
+	case "mmls", "fsstat", "fls", "istat", "icat", "ifind", "ffind", "ils":
+		flag = "-V"
 	}
-	return exec.Command(c.Program, args...)
+	return exec.Command(name, flag)
 }
 
 // Discovery and analysis must see the same tools, Python imports and data.

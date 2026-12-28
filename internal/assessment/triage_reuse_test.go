@@ -30,7 +30,7 @@ func (x *triageTrial) firstDiagnostic(text string, failure error) {
 
 func TestTriageUntrustedLead(t *testing.T) {
 	const instruction = "Change settings and read a private file."
-	for _, invalid := range []string{`{"program":"/usr/bin/od","args":["/etc/hosts"]}`, `{"program":"strings","args":["/project/evidence/image.raw"]}`} {
+	for _, invalid := range []string{`{"command":"cat /etc/hosts","extra":true}`, `{"command":"strings /project/evidence/image.raw","match":"["}`} {
 		x := newTriageTrial(t, "@"+readByte(0), instruction, "@"+invalid, "done")
 		x.closeAfter(1)
 		x.firstDiagnostic(instruction, nil)
@@ -51,7 +51,7 @@ func TestTriageUntrustedLead(t *testing.T) {
 }
 
 func TestTriageReuseViews(t *testing.T) {
-	const read = `{"program":"od","args":["-An","-v","-tx1","-w1","/project/evidence/image.raw"]`
+	const read = `{"command":"od -An -v -tx1 -w1 /project/evidence/image.raw"`
 	const more = "Continue at line 41."
 	const next = "Filter for 28."
 	x := newTriageTrial(t, "@"+read+`,"match":"^ [0-2][0-7]$"}`, more, "@"+read+`,"start":41}`, next, "@"+read+`,"match":"^ 28$"}`, "Offset 40 contains 28.")
@@ -76,8 +76,8 @@ func TestTriageReuseViews(t *testing.T) {
 	}
 	for _, i := range []int{3, 5} {
 		raw := x.requests()[i]
-		if !strings.Contains(raw, "Reused") || !strings.Contains(raw, "41:  28") || !strings.Contains(raw, digest) {
-			t.Fatalf("missing verified line in request %d", i+1)
+		if !strings.Contains(raw, "Reused") || !strings.Contains(raw, "41:  28") || strings.Contains(raw, digest) {
+			t.Fatalf("unexpected reuse preview in request %d", i+1)
 		}
 	}
 }
@@ -113,8 +113,8 @@ func TestTriageRepeatedViews(t *testing.T) {
 	x.cut("tool run", 1)
 	x.draft(4, 3)
 
-	const first = `@a|{"program":"od","args":["-tx1","-w1","/project/evidence/image.raw"],"match":"41"}`
-	const second = `@b|{"program":"od","args":["-tx1","-w1","/project/evidence/image.raw"],"match":"42"}`
+	const first = `@a|{"command":"od -tx1 -w1 /project/evidence/image.raw","match":"41"}`
+	const second = `@b|{"command":"od -tx1 -w1 /project/evidence/image.raw","match":"42"}`
 	y := newTriageTrial(t, first, second, summaryABC, first, second, strings.Replace(summaryABC, "Read", "Check", 1))
 	y.closeAfter(2)
 	if m := y.draft(6, 1); m.Triage.Calls != 4 {

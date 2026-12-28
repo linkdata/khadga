@@ -203,22 +203,32 @@ func TestChatToolReplay(t *testing.T) {
 }
 
 func TestReadChatLimits(t *testing.T) {
-	// A finished answer still requires its complete terminator inside the budget.
 	final := chatDelta(`{"content":"ok"}`) + chatStop + chatDone
 	comment := ":" + strings.Repeat("x", limits.EventBytes-3) + "\n\n"
-	prefix := strings.Repeat(comment, limits.StreamBytes/limits.EventBytes-1)
-	for _, over := range []int{0, 1} {
-		pad := comment[:limits.EventBytes-len(final)+over-2] + "\n\n"
-		var stats Stats
-		got, err := readChat(io.MultiReader(strings.NewReader(prefix), strings.NewReader(pad+final)), func() {}, &stats)
-		if stats.Disconnect || stats.StreamBytes != limits.StreamBytes ||
-			(over == 0 && (err != nil || len(got) != 1)) ||
-			(over == 1 && (!errors.Is(err, ErrStreamLimit) || got != nil)) {
-			t.Fatalf("offset %d: got %s, %v, stats %+v", over, got, err, stats)
-		}
+	wire := strings.Repeat(comment, limits.StreamBytes/limits.EventBytes) + final
+	var stats Stats
+	got, err := readChat(strings.NewReader(wire), func() {}, &stats)
+	if err != nil || len(got) != 1 || stats.Disconnect || stats.StreamBytes != len(wire) || stats.MaxEventBytes != limits.EventBytes {
+		t.Fatalf("wire overhead counted as content: %v, stats %+v", err, stats)
 	}
 	if got, err := readChat(strings.NewReader(":"+comment+final), func() {}, nil); got != nil || !errors.Is(err, ErrEventLimit) {
 		t.Fatalf("oversized event: got %s, %v", got, err)
+	}
+}
+
+func TestChatContentBudget(t *testing.T) {
+	// Leave four bytes for the call ID, name and arguments.
+	const size = limits.EventBytes / 2
+	block := strings.Repeat("x", size)
+	prefix := strings.Repeat(chatDelta(`{"reasoning_content":"`+block+`"}`), limits.ChatBytes/size-1) +
+		chatDelta(`{"content":"`+block[:size-4]+`"}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"type":"function","id":"c","function":{"name":"f","arguments":"{"}}]}`)
+	for _, extra := range []string{"", " "} {
+		end := chatDelta(`{"tool_calls":[{"index":0,"id":"c","function":{"name":"f","arguments":"` + extra + `}"}}]}`)
+		got, err := readChat(io.MultiReader(strings.NewReader(prefix), strings.NewReader(end+chatFinish+chatDone)), func() {}, nil)
+		if extra == "" && (err != nil || len(got) != 1) || extra != "" && (err != ErrChatLimit || got != nil) {
+			t.Fatalf("extra bytes %d: %d items, %v", len(extra), len(got), err)
+		}
 	}
 }
 
@@ -228,6 +238,7 @@ func TestReadChatProgress(t *testing.T) {
 	wire := ": ping\n\n" + chatDelta(`{"role":"assistant"}`) + chatDelta(`{"content":""}`) +
 		chatDelta(`{"reasoning_content":"plan"}`) +
 		chatDelta(`{"tool_calls":[{"index":0,"type":"function","id":"c","function":{"name":"write"}}]}`) +
+		chatDelta(`{"tool_calls":[{"index":0,"id":"c","function":{"name":"write"}}]}`) +
 		chatDelta(`{"tool_calls":[{"index":0,"function":{"arguments":"{}"}}]}`) +
 		chatFinish + chatDone
 	updates := 0

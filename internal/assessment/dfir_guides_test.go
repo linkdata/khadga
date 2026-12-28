@@ -67,13 +67,13 @@ for f in ` + strings.Join(files, " ") + `; do
     if { : >> "$f"; } 2>/dev/null; then exit 1; fi
     cat "$f"
 done`
-		return fmt.Sprintf(`@%s|{"program":"bash","args":["-c",%q]}`, id, script)
+		return fmt.Sprintf(`@%s|{"command":%q}`, id, script)
 	}
 	x := newTriageTrial(t,
-		`@guide|{"program":"cat","args":["/skills/dfir-investigation/references/windows.md"]}`,
+		`@guide|{"command":"cat /skills/dfir-investigation/references/windows.md"}`,
 		readGuides("verify", "dfir-investigation", files...),
 		readGuides("report", "findings-report", "SKILL.md", "report-template.md"),
-		`@image|{"program":"od","args":["-An","-tx1","-N","2","/project/evidence/image.raw"]}`,
+		`@image|{"command":"od -An -tx1 -N 2 /project/evidence/image.raw"}`,
 		"Offsets 0 and 1 contain 41 and 42.")
 	// This fixture reads every guide in one session, including unrelated topics.
 	x.cfg.Model.ContextTokens = 262_144
@@ -121,7 +121,7 @@ done`
 
 func TestDFIRMixedGuideRead(t *testing.T) {
 	for _, dir := range []string{"dfir-investigation", "findings-report"} {
-		q := triageRequest{triageCommand: triageCommand{"bash", []string{"-c", "cat /skills/" + dir + "/SKILL.md /project/evidence/image.raw"}}}
+		q := triageRequest{triageCommand: triageCommand{"cat /skills/" + dir + "/SKILL.md /project/evidence/image.raw"}}
 		if !q.readsGuide() {
 			t.Fatalf("mixed command lost guide provenance for %s", dir)
 		}
@@ -154,14 +154,14 @@ printf '%%s' '%s' > /work/times.md`, notes, topic)
 	reopen := setup + `sed -i '/^## Sources$/,/^- \[ \]/s/^- \[ \]/- [x]/' /work/progress.md
 ` + setup + "cat /work/times.md"
 	x := newTriageTrial(t,
-		fmt.Sprintf(`@write|{"program":"bash","args":["-c",%q]}`, script),
+		fmt.Sprintf(`@write|{"command":%q}`, script),
 		"Check the remaining leads.",
 		"Target list prepared.",
-		fmt.Sprintf(`@read|{"program":"bash","args":["-c",%q]}`, reopen),
+		fmt.Sprintf(`@read|{"command":%q}`, reopen),
 		`@clock:assign|{"question":"Check the first entry in /work/times.md."}`,
-		`@note|{"program":"bash","args":["-c","sed -n '1p' times.md > result.md && cat result.md"]}`,
+		`@note|{"command":"sed -n '1p' times.md > result.md && cat result.md"}`,
 		"First entry is open (turn-003:1).",
-		`@verify|{"program":"cat","args":["result.md"]}`,
+		`@verify|{"command":"cat result.md"}`,
 		"Time basis remains uncertain.")
 	x.opts.Brief = ""
 	x.closeAfter(1)

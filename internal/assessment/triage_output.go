@@ -185,7 +185,7 @@ func (x triageExport) view(ctx context.Context, exports *os.File, match string, 
 	if x.Guide {
 		status += " skill mounted"
 	}
-	budget.header += fmt.Sprintf("%s %s bytes=%d sha256=%s ", path, status, x.Bytes, x.SHA256) + completeLinesHeader
+	budget.header += fmt.Sprintf("%s %s bytes=%d ", path, status, x.Bytes) + completeLinesHeader
 	var v triageView
 	err = x.verifyBytes(ctx, f, func(r io.Reader) error {
 		var err error

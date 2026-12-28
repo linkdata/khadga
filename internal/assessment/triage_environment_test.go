@@ -7,6 +7,34 @@ import (
 	"testing"
 )
 
+func TestSandboxRunMonitor(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	x := newTriageTrial(t,
+		`@bad|{"command":["pwd"]}`,
+		`@fail|{"command":"false | true"}`,
+		`@pipe|{"command":"yes | head -n 1"}`,
+		`@ok|{"command":"printf '%s\n' 'literal ; *'","match":"literal|$(touch unexpected)"}`,
+		`@check|{"command":"test ! -e unexpected && cat /project/case/exports/turn-003.out"}`,
+		"Checked.")
+	m, err := sandboxTriageFixture(t.Context(), x.dir, x.cfg, x.opts)
+	if err != nil || m.Triage.Executions != 4 {
+		t.Fatalf("run: %+v, %v", m.Triage, err)
+	}
+	if m.Limits["chat_content_bytes"] != 16<<20 || m.Limits["stream_bytes"] != 0 {
+		t.Fatalf("invalid chat limits: %v", m.Limits)
+	}
+	for _, status := range []string{"not executed · call_rejected run", "tool run · exit status 1\n", "tool run · exit status 141 (possible SIGPIPE"} {
+		if !strings.Contains(x.live.String(), status) {
+			t.Errorf("missing monitor status %q", status)
+		}
+	}
+	if got := readProject(t, x.dir, "case/exports/turn-004.out"); got != "literal ; *\n" {
+		t.Fatalf("command or filter changed shell behavior: %q", got)
+	}
+}
+
 func TestSandboxTriageEnvironment(t *testing.T) {
 	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
 		t.Skip("requires Linux namespaces")
@@ -32,10 +60,10 @@ done
 tr A-Z a-z < "$src" | head -n 1`
 	const draft = "The exported bytes ABC become abc in lowercase."
 	x := newTriageTrial(t,
-		`@fail|{"program":"bash","args":["-c","echo diagnostic >&2; exit 7"]}`,
-		fmt.Sprintf(`@read|{"program":"python3","args":["-c",%q,"/project/evidence/image.raw"]}`, python),
+		`@fail|{"command":"echo diagnostic >&2; exit 7"}`,
+		fmt.Sprintf(`@read|{"command":%q}`, "python3 - /project/evidence/image.raw <<'PY'\n"+python+"\nPY"),
 		"Earlier read failed. Convert the exported line to lowercase.",
-		fmt.Sprintf(`@convert|{"program":"bash","args":["-c",%q]}`, pipeline),
+		fmt.Sprintf(`@convert|{"command":%q}`, pipeline),
 		draft)
 	x.usage = map[int][2]int{1: {32767, 10}}
 	// Interrupt after committing the pipeline intent, before mounting its input.
@@ -87,7 +115,7 @@ if [[ ! -L alias ]]; then ln -s letters alias; fi
 cat alias
 echo`
 	call := func(id string) string {
-		return fmt.Sprintf(`@%s|{"program":"bash","args":["-c",%q]}`, id, script)
+		return fmt.Sprintf(`@%s|{"command":%q}`, id, script)
 	}
 	x := newTriageTrial(t, call("first"), call("second"),
 		"Append a third copy.",

@@ -2,6 +2,7 @@ package assessment
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json/v2"
 	"os"
@@ -13,30 +14,36 @@ import (
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
+func TestTriageRequiresBash(t *testing.T) {
+	probe := func(_ context.Context, cfg sandbox.Config) error {
+		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"od"}, SHA256: hash("od")})
+	}
+	if _, err := availableTools(t.Context(), sandbox.Config{}, probe); err == nil || !strings.Contains(err.Error(), "Bash") {
+		t.Fatalf("expected a missing Bash diagnostic, got %v", err)
+	}
+}
+
 func TestTriageCommandValidation(t *testing.T) {
 	for _, name := range []string{"tcpdump", "clamscan"} {
-		c := triageCommand{Program: name, Args: []string{}}
-		if !c.valid() || !slices.Equal(c.command(true).Args, []string{name, "--version"}) {
+		if !slices.Equal(probeCommand(name).Args, []string{name, "--version"}) {
 			t.Fatalf("expected a version probe for %s", name)
 		}
 	}
 	for _, raw := range []string{
-		`null`, `{}`, `{"program":"od"}`, `{"program":"od","args":null}`,
-		`{"program":"od","args":[null]}`, `{"program":"od","args":["x\u0000y"]}`,
-		`{"program":"od","args":[],"extra":true}`, `{"program":"od","program":"od","args":[]}`,
-		`{"program":"/usr/bin/od","args":[]}`, `{"program":"sh","args":["-c","id"]}`,
-		`{"program":"od","args":[]}` + strings.Repeat(" ", maxTriageCommand),
+		`null`, `{}`, `{"command":null}`, `{"command":" "}`, `{"command":["pwd"]}`,
+		`{"command":"x\u0000y"}`, `{"command":"pwd","extra":true}`, `{"command":"pwd","command":"od"}`,
+		`{"program":"bash","args":["-c","id"]}`, `{"command":"od"}` + strings.Repeat(" ", maxTriageCommand),
 	} {
 		if _, err := decodeTriageCommand([]byte(raw)); err == nil {
 			t.Fatalf("accepted %.80q", raw)
 		}
 	}
-	c, err := decodeTriageCommand([]byte(`{"program":"target-query","args":["-f","* ; b","/project/evidence/image.raw"]}`))
+	c, err := decodeTriageCommand([]byte(`{"command":"target-query -f '* ; b' /project/evidence/image.raw"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := c.command(false)
-	if !slices.Equal(cmd.Args, []string{"target-query", "-f", "* ; b", "/project/evidence/image.raw"}) {
+	cmd := c.command()
+	if !slices.Equal(cmd.Args, []string{"bash", "-o", "pipefail", "-c", "--", "target-query -f '* ; b' /project/evidence/image.raw"}) {
 		t.Fatalf("arguments changed: %q", cmd.Args)
 	}
 }
@@ -93,7 +100,7 @@ func TestTriageCommandSandbox(t *testing.T) {
 	var out, diag bytes.Buffer
 	cfg.Args = []string{"triage-worker"}
 	cfg.Stdout, cfg.Stderr = &out, &diag
-	cfg.Stdin = strings.NewReader(`{"program":"target-info","args":["-j","/project/evidence/image.raw"]}`)
+	cfg.Stdin = strings.NewReader(`{"command":"target-info -j /project/evidence/image.raw"}`)
 	if err := sandbox.Run(t.Context(), cfg); err != nil || !strings.Contains(out.String(), `"disks"`) {
 		t.Fatalf("target-info: %s %s: %v", &out, &diag, err)
 	}
@@ -160,7 +167,7 @@ with zipfile.ZipFile("test.zip") as archive, sqlite3.connect("test.db") as db:
     print(db.execute("select name from events").fetchone()[0])
 PY
 vol -q -f /project/evidence/image.raw banners.Banners | awk '/Linux version/ {print}'`
-	raw, err := json.Marshal(triageCommand{Program: "bash", Args: []string{"-c", script}})
+	raw, err := json.Marshal(triageCommand{Command: script})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,15 +1,10 @@
 package assessment
 
-import (
-	"slices"
-	"strings"
-)
+import "strings"
 
 // Mount the trusted guides only when requested.
 func (q triageRequest) readsGuide() bool {
-	return slices.ContainsFunc(q.Args, func(arg string) bool {
-		return strings.Contains(arg, "/skills/dfir-investigation") || strings.Contains(arg, "/skills/findings-report")
-	})
+	return strings.Contains(q.Command, "/skills/dfir-investigation") || strings.Contains(q.Command, "/skills/findings-report")
 }
 
-const runReminder = `Call run with an available program and an array of strings, e.g. {"program":"bash","args":["-c","pwd"]}. The only optional fields are start and match. Use review for feedback.`
+const runReminder = `Call run with a Bash command, e.g. {"command":"pwd"}. Khadga supplies bash -o pipefail -c. The only optional fields are start and match. Use review for feedback.`

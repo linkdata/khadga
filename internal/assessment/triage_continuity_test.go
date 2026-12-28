@@ -28,7 +28,7 @@ import (
 const (
 	summaryABC  = "First byte is 41 (turn-001:1). Read one byte at offset 1."
 	draftABC    = "Offsets 0 and 1 contain 41 and 42. Offset 2 remains unchecked."
-	blindPrompt = "Evidence image: /project/evidence/image.raw\nPrograms for the run function: od"
+	blindPrompt = "Evidence image: /project/evidence/image.raw\nDetected tools (other installed commands may work): bash, od"
 )
 
 func sandboxTriageFixture(ctx context.Context, dir string, cfg settings.Settings, opt Options) (Metrics, error) {
@@ -55,7 +55,7 @@ type triageTrial struct {
 }
 
 func readByte(n int) string {
-	return fmt.Sprintf(`{"program":"od","args":["-An","-v","-tx1","-j","%d","-N","1","%s"]}`, n, sandbox.ImagePath)
+	return fmt.Sprintf(`{"command":"od -An -v -tx1 -j %d -N 1 %s"}`, n, sandbox.ImagePath)
 }
 
 // Calls use @args, @id|args or @id:name|args. Sessions can reuse IDs.
@@ -145,7 +145,7 @@ func (x *triageTrial) execute(ctx context.Context, cfg sandbox.Config) error {
 		if cfg.Image != "" {
 			x.t.Fatal("tool probe received evidence")
 		}
-		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"od"}, SHA256: x.toolID})
+		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"bash", "od"}, SHA256: x.toolID})
 	}
 	if cfg.Image != "private-name.img" {
 		x.t.Fatal("worker missing the expected image")
@@ -157,8 +157,8 @@ func (x *triageTrial) execute(ctx context.Context, cfg sandbox.Config) error {
 	}
 	x.executed = append(x.executed, c)
 	data := readProject(x.t, x.dir, "evidence/private-name.img")
-	if len(c.Args) == 8 && c.Args[3] == "-j" {
-		n, err := strconv.Atoi(c.Args[4])
+	if fields := strings.Fields(c.Command); len(fields) == 9 && fields[4] == "-j" {
+		n, err := strconv.Atoi(fields[5])
 		if err != nil || n < 0 || n >= len(data) {
 			x.t.Fatal("bad offset")
 		}
@@ -272,6 +272,10 @@ func TestTriageCompaction(t *testing.T) {
 		t.Fatalf("wrong totals %+v", m.Triage)
 	}
 	chat := readProject(t, x.dir, ".khadga/chat.jsonl")
+	live := x.live.String()
+	if !strings.Contains(live, "Saving the report draft.") || strings.Contains(live, "sha256=") || strings.Contains(live, x.state().DraftSHA256) {
+		t.Fatal("expected progress without automatic digests")
+	}
 	for i, line := range strings.Split(strings.TrimSpace(chat), "\n") {
 		var e chatEvent
 		if json.Unmarshal([]byte(line), &e) != nil || e.Sequence != i+1 || e.Session < 1 || e.Session > 2 {
@@ -497,7 +501,7 @@ func TestTriageToolChanges(t *testing.T) {
 		}
 		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"bash", "cat"}, SHA256: hash("new")})
 	}
-	x.rejectBeforeHash("at start: 1", fmt.Sprintf("Available now: 2/%d", len(triagePrograms)), "Added: bash, cat", "Removed: od", "kit path changed", "-kit DIR", "new project")
+	x.rejectBeforeHash("at start: 2", fmt.Sprintf("Available now: 2/%d", len(triagePrograms)), "Added: cat", "Removed: od", "kit path changed", "-kit DIR", "new project")
 	if readProject(t, x.dir, ".khadga/run.json") != before {
 		t.Fatal("changed tools rewrote the checkpoint")
 	}
@@ -686,7 +690,7 @@ func TestTriageLongInvestigation(t *testing.T) {
 				t.Fatal("incorrect long run totals")
 			}
 			for i, c := range s.Receipts {
-				if c.Request.Args[4] != strconv.Itoa(i) || c.Export.SHA256 != hash(fmt.Sprintf(" %02x\n", i)) {
+				if !strings.Contains(c.Request.Command, fmt.Sprintf(" -j %d ", i)) || c.Export.SHA256 != hash(fmt.Sprintf(" %02x\n", i)) {
 					t.Fatalf("bad receipt %d", i)
 				}
 			}
@@ -701,7 +705,7 @@ func TestTriageConfiguredKit(t *testing.T) {
 	x := newTriageTrial(t)
 	x.cfg.Sandbox.Kit = "/opt/private-kit"
 	x.draft(4, 2)
-	if strings.Count(x.live.String(), fmt.Sprintf("Available tools (1/%d) · od\n", len(triagePrograms))) != 1 {
+	if strings.Count(x.live.String(), fmt.Sprintf("Available tools (2/%d) · bash, od\n", len(triagePrograms))) != 1 {
 		t.Fatal("expected discovered programs once at startup")
 	}
 	for _, text := range append(x.requests(), x.live.String(), readProject(t, x.dir, ".khadga/chat.jsonl")) {

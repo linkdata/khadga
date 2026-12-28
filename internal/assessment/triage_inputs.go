@@ -26,7 +26,7 @@ func (r *triageRun) exportIndex(ctx context.Context) ([]byte, error) {
 		return nil, errors.New("unexpected or missing triage exports")
 	}
 	var index bytes.Buffer
-	index.WriteString("file\tstatus\tprogram\tbytes\tsha256\n")
+	index.WriteString("file\tstatus\tbytes\n")
 	for i := range r.Receipts {
 		c := &r.Receipts[i]
 		if c.Reused {
@@ -42,7 +42,7 @@ func (r *triageRun) exportIndex(ctx context.Context) ([]byte, error) {
 		} else if x.Guide {
 			status = "guide"
 		}
-		fmt.Fprintf(&index, "%s.out\t%s\t%s\t%d\t%s\n", x.ID, status, c.Request.Program, x.Bytes, x.SHA256)
+		fmt.Fprintf(&index, "%s.out\t%s\t%d\n", x.ID, status, x.Bytes)
 	}
 	return index.Bytes(), nil
 }
@@ -80,7 +80,7 @@ func (r *triageRun) captureRequest(ctx context.Context, c *triageReceipt) error 
 	if c.Request.Start > 1 || c.Request.Match != "" {
 		for i := len(r.Receipts) - 1; i >= 0; i-- {
 			old := r.Receipts[i]
-			if old.Request.sameCommand(c.Request) && old.Export.Failure == "" {
+			if old.Request.Command == c.Request.Command && old.Export.Failure == "" {
 				c.Export, c.Reused = old.Export, true
 				return nil
 			}

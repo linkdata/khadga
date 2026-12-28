@@ -22,7 +22,8 @@ const (
 	PreviewBytes = 16 << 10
 	PreviewLines = 200
 	EventBytes   = 1 << 20
-	StreamBytes  = 16 << 20
+	StreamBytes  = 16 << 20 // Responses API wire bytes.
+	ChatBytes    = 16 << 20 // Chat Completions content across all deltas.
 	RequestBytes = 16 << 20 // Serialized JSON at the client and relay.
 
 	// The stub counts serialized request bytes as its context units.
@@ -32,8 +33,8 @@ const (
 )
 
 // Snapshot adds practice limits to the shared timing and transport policy.
-func Snapshot(item, assessment, firstOutput time.Duration, turns int) map[string]int {
-	m := Common(firstOutput)
+func Snapshot(item, assessment, firstOutput time.Duration, turns int, chat bool) map[string]int {
+	m := Common(firstOutput, chat)
 	m["case_seconds"] = int(assessment / time.Second)
 	duration(m, "item", item)
 	m["command_seconds"] = int(Command / time.Second)
@@ -46,12 +47,16 @@ func Snapshot(item, assessment, firstOutput time.Duration, turns int) map[string
 }
 
 // Common records whole seconds or finer overrides without rounding.
-func Common(firstOutput time.Duration) map[string]int {
+func Common(firstOutput time.Duration, chat bool) map[string]int {
 	m := map[string]int{
 		"connection_seconds": int(Connection / time.Second),
 		"inactivity_seconds": int(Inactivity / time.Second),
 		"event_bytes":        EventBytes,
-		"stream_bytes":       StreamBytes,
+	}
+	if chat {
+		m["chat_content_bytes"] = ChatBytes
+	} else {
+		m["stream_bytes"] = StreamBytes
 	}
 	duration(m, "first_output", firstOutput)
 	return m

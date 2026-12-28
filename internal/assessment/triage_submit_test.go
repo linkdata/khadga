@@ -112,7 +112,7 @@ func TestTriageSubmitReportRecovery(t *testing.T) {
 		t.Fatal("restart did not publish the submitted snapshot")
 	}
 	chat := readProject(t, x.dir, ".khadga/chat.jsonl")
-	if strings.Count(chat, `"role":"draft_intent"`) != 1 || strings.Count(chat, `"role":"outcome"`) != 1 {
+	if strings.Count(chat, `"role":"draft_intent"`) != 1 || !strings.Contains(chat, hash(want)) || strings.Count(chat, `"role":"outcome"`) != 1 {
 		t.Fatal("expected one submission and one outcome")
 	}
 }

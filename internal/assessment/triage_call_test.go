@@ -8,16 +8,14 @@ import (
 )
 
 func TestTriageRunSize(t *testing.T) {
-	var r triageRun
-	r.Programs = []string{"bash"}
 	check := func(body string, want string) {
 		t.Helper()
-		_, err := r.command(entry{Role: "call", Name: "run", Content: body})
+		_, err := parseRun(entry{Role: "call", Name: "run", Content: body})
 		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
 			t.Fatalf("%d bytes, want %q, got %v", len(body), want, err)
 		}
 	}
-	const small = `{"program":"bash","args":["-c","true"]}`
+	const small = `{"command":"true"}`
 	body := small + strings.Repeat(" ", 1<<20-len(small))
 	check(body, "")
 	check(body+" ", "1 MiB")
@@ -26,7 +24,7 @@ func TestTriageRunSize(t *testing.T) {
 	}
 	arg := strings.Repeat("x", 32*os.Getpagesize()-1)
 	check(strings.Replace(small, "true", arg, 1), "")
-	check(strings.Replace(small, "true", arg+"x", 1), "one argument")
+	check(strings.Replace(small, "true", arg+"x", 1), "command exceeds")
 }
 
 func TestSandboxLargeDraftRetry(t *testing.T) {
@@ -36,10 +34,10 @@ func TestSandboxLargeDraftRetry(t *testing.T) {
 	if 32*os.Getpagesize() >= maxTriageCommand {
 		t.Skip("the per-argument limit exceeds the single-event test fixture")
 	}
-	const start = `{"program":"bash","args":["-c","printf %s `
-	tooBig := start + strings.Repeat("x", 32*os.Getpagesize()) + ` > draft.md"]}`
+	const start = `{"command":"printf %s `
+	tooBig := start + strings.Repeat("x", 32*os.Getpagesize()) + ` > draft.md"}`
 	draft := strings.Repeat("observation", 3200)
-	valid := start + draft + ` >> draft.md"]}`
+	valid := start + draft + ` >> draft.md"}`
 	x := newTriageTrial(t, "@big|"+tooBig, "@write|"+valid,
 		`@ask:review|{"question":"Check the draft.","file":"draft.md"}`, "Reviewed.",
 		`@file:submit_report|{"file":"draft.md"}`)
@@ -62,8 +60,8 @@ func TestSandboxLargeDraftRetry(t *testing.T) {
 func TestTriageCallRecovery(t *testing.T) {
 	for _, tc := range []struct{ name, args string }{
 		{"bash", `{"args":"[\"-c\",\"pwd\"]"}`},
-		{"run", `{"program":"od","args":"[\"-An\"]"}`},
-		{"run", `{"program":"od","command":"od","args":["-An"]}`},
+		{"run", `{"command":["od"]}`},
+		{"run", `{"command":"od","start":0}`},
 		{"od", readByte(1)},
 	} {
 		name, args := tc.name, tc.args
@@ -94,8 +92,7 @@ func TestTriageCallRecovery(t *testing.T) {
 			}
 			result := retry.Messages[2]
 			if result.Role != "tool" || result.ID != "bad" || !strings.Contains(result.Content, "not executed") ||
-				!strings.Contains(result.Content, "run") || !strings.Contains(result.Content, `"program":`) ||
-				!strings.Contains(result.Content, `"args":[`) || !strings.Contains(result.Content, "match") || !strings.Contains(result.Content, "start") {
+				!strings.Contains(result.Content, "run") || !strings.Contains(result.Content, `{"command":"pwd"}`) || !strings.Contains(result.Content, "match") || !strings.Contains(result.Content, "start") {
 				t.Fatalf("missing actionable tool error: %+v", result)
 			}
 			chat := readProject(t, x.dir, ".khadga/chat.jsonl")
@@ -118,7 +115,7 @@ func TestTriageRejectedCallID(t *testing.T) {
 
 func TestTriageRejectedCallAtBoundary(t *testing.T) {
 	for _, overflow := range []bool{false, true} {
-		x := newTriageTrial(t, "@first|"+readByte(0), `@bad|{"program":"od","args":"rejected-sentinel"}`, "Correct the arguments.", "One read.")
+		x := newTriageTrial(t, "@first|"+readByte(0), `@bad|{"command":["rejected-sentinel"]}`, "Correct the arguments.", "One read.")
 		x.closeAfter(2)
 		if overflow {
 			x.usage = nil

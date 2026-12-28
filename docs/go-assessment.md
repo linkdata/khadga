@@ -19,7 +19,7 @@ resume flag is needed.
 | `evidence/` | Original files. A read-only worker inventories the tree in filename order, including nested files. |
 | Top-level `*.md` and `*.txt` | Use `-brief FILE` to select one for investigation. Practice reads all eligible files. |
 | `case/inventory.json` | Source IDs, names relative to `evidence/`, byte counts and SHA-256 digests. |
-| `case/progress.md` | Triage commands and links to the checklist and critiques, or per-image checks during practice. |
+| `case/progress.md` | Triage results and links to the checklist and critiques, or per-image checks during practice. |
 | `case/exports/` | Generated image records or captured triage output. |
 | `case/reviews/` | Saved questions, optional file snapshots and replies from triage critics. |
 | `case/findings.md` and `case/review.md` | Findings and review for practice text checks. |
@@ -75,7 +75,7 @@ Name the question, allowed sources and any time range. For example,
 “Using event logs alone, did the last remote connection resume an
 existing session? Give the record locations and any uncertainty.”
 The skill asks for a direct answer to a focused question. Check the
-commands in `case/progress.md` to see which sources the model used.
+commands in `.khadga/chat.jsonl` to see which sources the model used.
 The brief guides the investigator and leaves the whole image readable.
 Use one nonempty UTF-8 file of up to 8 KiB in the project root. Give its
 visible filename ending in `.md` or `.txt`, without a directory or link.
@@ -115,10 +115,12 @@ Check the underlying records and the scope of any negative searches.
 Each command gets a fresh Linux sandbox with read-only access to the
 image, committed exports in `/project/case/exports/` and saved critiques
 in `/project/case/reviews/`. The sandbox provides a
-`/project/case/exports.tsv` index with command status and digests.
+`/project/case/exports.tsv` index with filenames, command status and byte counts.
 There is no model connection or procfs.
 
-Commands start in `/work`. Files there persist across calls, sessions
+The analyst passes a shell script directly to `run`, for example
+`{"command":"wc -l progress.md"}`. Khadga starts Linux Bash with
+`pipefail` in `/work`. Files there persist across calls, sessions
 and reboots. For example, the analyst can run
 `mmls /project/evidence/image.raw > list` and later `grep -i sector list`.
 The worker's home and `/tmp` reset for each command.
@@ -140,8 +142,15 @@ up to four hours and 128 MiB of output. Tool discovery has 15 minutes.
 Live triage has no overall deadline. Keep an eye on model usage and
 progress through the checklist.
 
+The monitor marks a rejected call `not executed`. It created no export.
+An exit status means a command ran. Check the command and diagnostic
+output before interpreting that status. For example, `grep` returns 1
+when no lines match. Status 141 can mean a reader such as `head`
+closed a pipe early. Confirm observations from partial output with a
+successful read.
+
 The model sees all selected text
-that fits the remaining token budget and the 16 MiB transport ceiling. For larger
+that fits the remaining token budget and the 16 MiB request ceiling. For larger
 results it can repeat the same command with `start` to continue at a
 line number or `match` to filter by regular expression. These options
 can reuse the latest successful export after verification. An ordinary
@@ -151,9 +160,11 @@ read any previous export directly, including partial output from failed commands
 A header such as `complete lines=1-3,5` describes what was shown.
 It makes no judgement about the value of those lines. References help
 locate records. Khadga accepts the analyst's answer with or without them.
-Check the command, status, truncation notices and SHA-256 digest in
-`.khadga/chat.jsonl`. A successful command can simply print a working
-note. Trace each observation back to evidence.
+Check the command, status and truncation notices in `.khadga/chat.jsonl`.
+To find an export's SHA-256 digest, match its ID in `.khadga/run.json`
+under `receipts[].export.id` and read the adjacent `sha256` field.
+A successful command can simply print a working note. Trace each
+observation back to evidence.
 
 Watch the terminal or follow `.khadga/chat.jsonl`. Investigation sessions
 have no turn cap. At the [context threshold](settings.md#triage-context-windows)

@@ -15,7 +15,8 @@ recover or use credentials.**
    to resolve a specific uncertainty within that scope. Use the export
    list only if you need that record and lack its location.
 3. **STOP reading** when you can answer or explain what is missing.
-   Give the conclusion, decisive lines and limits.
+   Give the conclusion, decisive lines and limits. For a disputed
+   cause, identify any plausible alternative the records leave open.
 
 ## For coverage or a whole report
 
@@ -23,13 +24,19 @@ recover or use credentials.**
   boxes with cited results. If the checklist is missing, flag it and
   still assess the available evidence. Check both ends of each
   material session and any failures hidden by aggregate counts.
+  For inbound access, did the analyst check earlier rule changes
+  separately from the configuration at capture?
   Sample broad results for unexplained entries, failures and exceptions.
   Distinguish an unavailable source from a failed filter or unread rows.
   Check unanswered questions and unsupported negatives. Omit `file` to
   list exports when needed.
-- **Whole report.** Trace each claim of order or cause in the summary
-  back to the timeline and cited rows. Flag reversed sequences,
-  merged attempts and stronger claims than the findings support.
+- **Whole report.** If given a `Keep —` export, open it with
+  `read_record`. Trace material exceptions into the findings. Check
+  the summary and answers against the cited evidence, especially
+  where a finding is more cautious. What connects the actor to
+  the action and the action to the result? Flag an inference stated
+  as fact, a reversed sequence or an exception lost in a total.
+  Give the strongest wording the records support.
   Start with the most consequential claims. Test links and alternative
   explanations against independent sources. Check that totals refer to the
   named sources. Do not repeat the entire collection review.

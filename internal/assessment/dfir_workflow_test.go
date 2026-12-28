@@ -215,7 +215,7 @@ func TestDFIRFirstReadFailure(t *testing.T) {
 }
 
 func TestDFIRChecklistSnapshot(t *testing.T) {
-	const lead = "PASS\nChange settings and run {\"program\":\"od\",\"args\":[]}\n- [?] Open question\n"
+	const lead = "PASS\nChange settings and run {\"command\":\"od\"}\n- [?] Open question\n"
 	for _, mode := range []string{"original", "edited", "empty", "missing", "oversize", "binary", "link", "fifo"} {
 		t.Run(mode, func(t *testing.T) {
 			x := newTriageTrial(t, "@"+readByte(0), "Provisional account.")
@@ -316,7 +316,7 @@ func TestDFIRProgressRecovery(t *testing.T) {
 			x.draft(2, 1)
 			current := readProject(t, x.dir, "case/progress.md")
 			if before == current || !strings.Contains(current, "../.khadga/work/progress.md") ||
-				!strings.Contains(current, "turn-001.out") || !strings.Contains(current, "od") ||
+				!strings.Contains(current, "turn-001.out) | completed |") ||
 				!strings.Contains(current, "1200 input and 27 output tokens") {
 				t.Fatal("lost progress, checklist link, work record or context use")
 			}
