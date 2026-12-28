@@ -240,9 +240,6 @@ func displayEvent(monitor io.Writer, event chatEvent) error {
 	case e.Failure != "":
 		status := strconv.QuoteToASCII(e.Failure)
 		label += " · " + status[1:len(status)-1]
-		if e.Failure == "exit status 141" {
-			label += " (possible SIGPIPE, a pipe reader may have closed early)"
-		}
 	}
 	_, err := fmt.Fprintf(monitor, "[%s #%d] %s · session %d · turn %d · %s\n    %s\n",
 		event.Time.UTC().Format("15:04:05Z"), event.Sequence, event.Activity, event.Session, e.Turn,

@@ -313,6 +313,9 @@ func (r *triageRun) workPrefix(c triageReceipt) string {
 	if c.Reused {
 		return reusePrefix + prefix
 	}
+	if c.Export.Failure == "exit status 141" {
+		prefix += "Possible SIGPIPE. A reader such as head may have closed the pipe early. For a bounded read, save the output in /work first, check success, then select rows.\n"
+	}
 	return prefix
 }
 

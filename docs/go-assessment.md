@@ -146,8 +146,10 @@ The monitor marks a rejected call `not executed`. It created no export.
 An exit status means a command ran. Check the command and diagnostic
 output before interpreting that status. For example, `grep` returns 1
 when no lines match. Status 141 can mean a reader such as `head`
-closed a pipe early. Confirm observations from partial output with a
-successful read.
+closed a pipe early. The model and monitor both get a SIGPIPE hint.
+For a bounded read, save the output in `/work`, check that the command
+succeeded, then select rows. Confirm observations from partial output
+with a successful read.
 
 The model sees all selected text
 that fits the remaining token budget and the 16 MiB request ceiling. For larger

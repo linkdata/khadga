@@ -25,10 +25,23 @@ func TestSandboxRunMonitor(t *testing.T) {
 	if m.Limits["chat_content_bytes"] != 16<<20 || m.Limits["stream_bytes"] != 0 {
 		t.Fatalf("invalid chat limits: %v", m.Limits)
 	}
-	for _, status := range []string{"not executed · call_rejected run", "tool run · exit status 1\n", "tool run · exit status 141 (possible SIGPIPE"} {
+	for _, status := range []string{"not executed · call_rejected run", "tool run · exit status 1\n", "tool run · exit status 141\n"} {
 		if !strings.Contains(x.live.String(), status) {
 			t.Errorf("missing monitor status %q", status)
 		}
+	}
+	requests := x.requests()
+	if strings.Contains(requests[2], "SIGPIPE") {
+		t.Fatal("SIGPIPE hint on ordinary failure")
+	}
+	for _, text := range []string{requests[3], x.live.String(), readProject(t, x.dir, ".khadga/chat.jsonl")} {
+		if strings.Count(text, "Possible SIGPIPE") != 1 || !strings.Contains(text, "save the output in /work") ||
+			!strings.Contains(text, "failed (exit status 141) partial=true") {
+			t.Fatal("expected one pipe hint and a partial result")
+		}
+	}
+	if got := readProject(t, x.dir, "case/exports/turn-002.out"); got != "y\n" {
+		t.Fatalf("unexpected pipeline output: %q", got)
 	}
 	if got := readProject(t, x.dir, "case/exports/turn-004.out"); got != "literal ; *\n" {
 		t.Fatalf("command or filter changed shell behavior: %q", got)
