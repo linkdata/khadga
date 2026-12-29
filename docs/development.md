@@ -133,11 +133,15 @@ even during the survey.
 The method adapts [Cloudflare’s unit review](https://github.com/cloudflare/security-audit-skill/blob/main/skills/security-audit/UNIT-REVIEW.md)
 to forensic questions. The investigator decides how to divide the work,
 which leads to pursue and when to seek a critique. It uses `run` for
-commands, `assign` for one [checklist item](../skills/dfir-investigation/steps/item.md),
+commands, `assign` for one [checklist item](../skills/dfir-investigation/steps/item.md)
+or [finding](../skills/dfir-investigation/steps/finding.md),
 `review` for a fresh critic and `submit_report` for the finished file.
 
-Only the lead in a blind investigation has `assign`. Khadga suspends
-the lead while a fresh analysis session handles the question on the
+Only the lead in a blind investigation has `assign`. A writing assignment
+uses the same shared workspace as a collection assignment. The lead
+attaches the resulting file to a separate `review` call. The skill
+guides the sequence and the model chooses the findings and filenames.
+Khadga suspends the lead while a fresh session handles the question on the
 same model. The investigator has `run` and the shared workspace.
 Its opening prompt excludes the lead's history and standing questions.
 Its text reply is checkpointed and returned to the lead as a tool
@@ -247,11 +251,15 @@ command outputs with `{}` or selects lines with a request such as
 check lines the investigator never displayed, including partial output
 from failed commands. It has no shell or direct access to `/work`.
 
-When Khadga accepts a review, it freezes `/work/progress.md` in the
-checkpoint. The critic can search this snapshot with
-`{"file":"progress.md"}` using the same line ranges and filters.
-An interrupted review keeps its original snapshot. Each new review
-captures fresh notes. The chat preserves the lines the critic read.
+When Khadga accepts a review, it freezes the attachment and the notes.
+The critic can search them with `{"file":"attachment","match":"^### F"}`
+and `{"file":"progress.md"}` using the same line ranges and filters.
+Attachment line 1 is the start of the submitted file. The critic can
+also use its exact path relative to `/work`, with or without the
+`/work/` prefix. Notes and existing export names take precedence.
+The checkpoint stores the file's name and the byte length of its text
+at the end of the request. A restart needs no live file or second copy.
+The chat preserves the lines the critic read.
 
 When the review window fills, Khadga requests a final answer. If the last
 lookup makes that request too large, it omits that exchange and keeps

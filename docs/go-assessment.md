@@ -194,7 +194,10 @@ a snapshot of one UTF-8 text file from `/work`. The critic can search
 saved command output with `read_record`, including uncited records,
 failed commands and lines the investigator never displayed. A critic
 can select a passage with `start` and `end` (inclusive line numbers)
-before filtering with `match`. Khadga checks the entire export's digest
+before filtering with `match`. For example,
+`{"file":"attachment","start":12,"end":18}` rereads lines 12–18 of
+the submitted file as it was when the review began. The critic cannot
+open other working files by name. Khadga checks the entire export's digest
 even for a one-line lookup. The critic has no shell, write access or
 direct access to the image.
 
@@ -221,14 +224,22 @@ For a focused request a single review can suffice. The investigator
 can correct an omission, refute an objection with evidence or explain
 what remains unknown. The skill calls for continued work while there
 is a feasible check that could materially change the answer. The
-[report guidance](../skills/dfir-investigation/steps/report.md) suggests
-checking individual findings, asking for focused critiques on disputed
-links before drafting and then reviewing
-the whole report once. The report critic can compare the draft with
-a snapshot of `/work/progress.md` taken when Khadga accepted the review.
+[report guidance](../skills/dfir-investigation/steps/report.md) asks
+the lead to delegate each finding to a fresh writer, send the resulting
+file to a separate critic and record its decision in the writing
+checklist. Each writer supplies a short, qualified conclusion. The lead
+keeps each claim with its evidence in one finding and uses neutral
+references elsewhere. Each question still gets a direct answer with
+its limits. The lead copies selected conclusions verbatim into the short
+answer and limits the timeline to observations. A whole-report critic
+checks the wording against the findings and compares the draft with a
+snapshot of `/work/progress.md` taken when Khadga accepted the review.
 Look for the critic's `read_record` call for `progress.md` in the
 private chat. These notes help spot omissions. Check the underlying
-records for support. Later reviews focus on changed claims.
+records for support. For a material correction, the lead attaches
+the revised report and asks the critic to check the changed claim
+wherever it appears. If only excerpts fit, the lead lists the sections
+left unchecked.
 One critique can cover a narrow answer. The chat records the actual
 exchanges. The analyst can verify a wording or citation fix directly
 against the records.

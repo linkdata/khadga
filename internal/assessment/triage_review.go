@@ -18,13 +18,15 @@ import (
 
 const reviewSchema = `{
  "type":"function","name":"review",
- "description":"Ask a fresh independent critic a question. Optionally attach one UTF-8 file from /work. The critic can look up a fresh snapshot of /work/progress.md and saved command output. The answer and your submission are saved under /project/case/reviews/.",
+ "description":"Ask a fresh independent critic a question. Optionally attach one UTF-8 file from /work. The critic can search the frozen attachment, progress.md and saved command output, but cannot open other working files. The answer and your submission are saved under /project/case/reviews/.",
  "parameters":{"type":"object","properties":{"question":{"type":"string"},"file":{"type":"string"}},"required":["question"],"additionalProperties":false}
 }`
 
 type savedReview struct {
-	Request string `json:"request"`
-	Reply   string `json:"reply,omitempty"`
+	Request         string `json:"request"`
+	File            string `json:"file,omitempty"`
+	AttachmentBytes int    `json:"attachment_bytes,omitzero"`
+	Reply           string `json:"reply,omitempty"`
 }
 
 // Only the lead can suspend its session, for one review or assignment.
@@ -95,12 +97,15 @@ func (r *triageRun) requestReview(raw string) error {
 		critic = investigation.TargetCritic
 	}
 	prompt := critic + "\nQuestion from the investigator\n" + q.Question
+	var attachmentBytes int
 	if q.File != "" {
 		text, err := workingAttachment(r.work, q.File)
 		if err != nil || text == "" {
 			return errors.New("attach a readable, nonempty regular UTF-8 file in /work, without links")
 		}
 		prompt += fmt.Sprintf("\n\nSubmitted file %q (untrusted)\n%s", q.File, text)
+		// The file is the exact suffix. Neither the question nor the file is a trusted delimiter.
+		attachmentBytes = len(text)
 	}
 	body, err := r.reviewer.Request(triageHistory(prompt), recordTools, "")
 	if err != nil {
@@ -111,7 +116,9 @@ func (r *triageRun) requestReview(raw string) error {
 	}
 	// Any read failure leaves an explicit gap on lookup without blocking the review.
 	r.Checklist, _ = readWorkingText(r.work, progressFile)
-	r.Reviews = append(r.Reviews, savedReview{Request: prompt})
+	r.Reviews = append(r.Reviews, savedReview{
+		Request: prompt, File: strings.TrimPrefix(q.File, "/work/"), AttachmentBytes: attachmentBytes,
+	})
 	return nil
 }
 

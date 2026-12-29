@@ -3,7 +3,8 @@
 Each `review` starts a fresh critic. Ask one focused question. Include
 the relevant scope and export lines. For a coverage or draft review,
 attach a UTF-8 snapshot. Give the filename relative to `/work`.
-The critic can look up saved exports only.
+The critic can search the attachment, frozen `/work/progress.md`
+and saved exports. Include anything else it needs in the submission.
 Khadga keeps the exchange under `/project/case/reviews/` as
 `N.request.md` and `N.reply.md`.
 

@@ -5,7 +5,7 @@ verify answers and connect findings. **Delegate every image read
 with `assign`. Never inspect the image yourself.** Use `run` for your
 notes, guides, returned records and report.
 
-**ONE uncertainty per assignment.** Sources and Questions below track
+**During collection, ONE uncertainty per assignment.** Sources and Questions below track
 coverage. Never send a whole heading, inventory or list of tasks.
 Write one question about a specific subject and interval. What single
 observation would settle it? **If you could answer part and leave
@@ -44,8 +44,9 @@ the survey in `/work/progress.md`.
 
    > Keep — Job A failed at 09:12 (turn-008:4). Retry accepted at 09:16 (turn-011:2). Completion unknown.
 3. Before drafting, follow `/skills/dfir-investigation/steps/collection.md`
-   for coverage review. Keep using tools until submission. A plain
-   text reply would end the investigation early.
+   for coverage review. Then follow `/skills/dfir-investigation/steps/report.md`.
+   Delegate writing and review separately for each finding. Keep using
+   tools until submission. A plain text reply ends the investigation.
 
 ## Sources
 

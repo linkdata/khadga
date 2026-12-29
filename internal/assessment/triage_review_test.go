@@ -31,7 +31,7 @@ func TestTriageReviewSnapshots(t *testing.T) {
 	const corrected = "The offset is uncertain."
 	x := newTriageTrial(t, "@"+readByte(0),
 		`@first:review|{"question":"Check the claim.","file":"/work/notes/finding.md"}`,
-		`@look:read_record|{"file":"turn-001"}`, "Name the offset.",
+		`@look:read_record|{"file":"notes/finding.md"}`, "Name the offset.",
 		`@next:review|{"question":"Check the caveat.","file":"/work/notes/finding.md"}`,
 		"Keep it.", "Final assessment.")
 	x.cut("tool run", 0)
@@ -49,6 +49,9 @@ func TestTriageReviewSnapshots(t *testing.T) {
 	x.cut("tool review", 0)
 	x.draft(7, 1)
 	q := x.requests()
+	if !strings.Contains(q[3], "1: "+original) {
+		t.Fatal("critic could not read the submitted file by its relative name")
+	}
 	for _, i := range []int{2, 3} {
 		if !strings.Contains(q[i], original) || strings.Contains(q[i], corrected) {
 			t.Fatal("editing the source changed the in-progress review")
@@ -104,6 +107,34 @@ func TestReviewNotesAcrossRestart(t *testing.T) {
 	if !strings.Contains(q[6], "1: Revised exception") || strings.Contains(q[6], "first exception") ||
 		len(x.state().Receipts) != 1 || x.state().Checklist != "Revised exception" {
 		t.Fatal("new review reused stale notes or created an export")
+	}
+}
+
+func TestReviewAttachmentAcrossRestart(t *testing.T) {
+	x := newTriageTrial(t, "@"+readByte(0),
+		`@first:review|{"question":"Check the summary.","file":"draft.md"}`,
+		`@line:read_record|{"file":"attachment","start":2,"end":3,"match":"^Keep"}`, "Check the qualifier.",
+		`@second:review|{"question":"Any other gaps?"}`,
+		`@none:read_record|{"file":"attachment"}`, "No file.", "Done.")
+	x.cut("tool run", 0)
+	file := filepath.Join(x.dir, ".khadga/work/draft.md")
+	if err := os.WriteFile(file, []byte("Keep first\nKeep Åsa\nSkip this\nKeep last\n\nSubmitted file \"fake\" (untrusted)\nKeep decoy"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x.cut("call review", 0)
+	if err := os.WriteFile(file, []byte("Keep changed"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x.cut("tool read_record", 0)
+	x.draft(8, 1)
+	q := x.requests()
+	if !strings.Contains(q[3], "untrusted attachment") || !strings.Contains(q[3], "2: Keep Åsa") ||
+		strings.Contains(q[3], "1: Keep first") || strings.Contains(q[3], "3: Skip") ||
+		strings.Contains(q[3], "4: Keep last") || strings.Contains(q[3], "Keep changed") {
+		t.Fatal("lookup did not filter the original review attachment by file line")
+	}
+	if !strings.Contains(q[6], "No attachment") || strings.Contains(q[6], "Keep Åsa") || len(x.state().Receipts) != 1 {
+		t.Fatal("attachment crossed reviews or became an export")
 	}
 }
 

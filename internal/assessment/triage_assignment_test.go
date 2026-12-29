@@ -93,6 +93,45 @@ func TestTriageAssignmentScope(t *testing.T) {
 	dfirOpening(t, y.requests()[0], "run", "review", "submit_report")
 }
 
+func TestSandboxFindingAssignments(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	x := newTriageTrial(t, "Survey done.",
+		`@first:assign|{"question":"Write one finding to start.md."}`,
+		`@save|{"command":"echo 'Started' > start.md"}`, "Saved start.md",
+		`@one:review|{"question":"Check the start.","file":"start.md"}`, "Start checked.",
+		`@second:assign|{"question":"Write one finding to end.md."}`,
+		`@save|{"command":"echo 'Completion unknown' > end.md"}`, "Saved end.md",
+		`@two:review|{"question":"Check the outcome.","file":"end.md"}`, "Outcome checked.",
+		`@combine|{"command":"cat start.md end.md > report.md"}`,
+		`@full:review|{"question":"Check the whole report.","file":"report.md"}`, "Consistent.",
+		`@submit:submit_report|{"file":"report.md"}`)
+	x.opts.Brief = ""
+	run := func() (Metrics, error) { return sandboxTriageFixture(t.Context(), x.dir, x.cfg, x.opts) }
+	x.interrupt = "tool review"
+	if _, err := run(); err == nil || x.interrupt != "" {
+		t.Fatalf("expected interruption after the first review: %v", err)
+	}
+	m, err := run()
+	if err != nil || m.Outcome != "TRIAGE_DRAFT" || m.Reviews != 3 || m.Triage.Executions != 3 {
+		t.Fatalf("finding reviews did not resume: %+v, %v", m.Triage, err)
+	}
+	q := x.requests()
+	for _, i := range []int{2, 7} {
+		if !strings.Contains(dfirOpening(t, q[i], "run"), "/skills/dfir-investigation/steps/finding.md") {
+			t.Fatal("writer missing finding guide")
+		}
+	}
+	const combined = "Started\nCompletion unknown"
+	if !strings.Contains(q[5], "Started") || strings.Contains(q[7], "Start checked.") ||
+		strings.Contains(q[10], "Started") || !strings.Contains(q[10], "Completion unknown") ||
+		!strings.Contains(readProject(t, x.dir, "case/reviews/3.request.md"), combined) ||
+		!strings.Contains(readProject(t, x.dir, "case/triage.md"), combined) {
+		t.Fatal("writer or critic inherited another session, or assembly lost a finding")
+	}
+}
+
 func TestTriageAssignmentInterim(t *testing.T) {
 	x := newTriageTrial(t, "Survey done.", `@item:assign|{"question":"Check the header."}`, "@"+readByte(0), "Interim answer.")
 	x.opts.Brief = ""

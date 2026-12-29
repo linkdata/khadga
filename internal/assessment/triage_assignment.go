@@ -11,7 +11,7 @@ import (
 
 const assignSchema = `{
  "type":"function","name":"assign",
- "description":"Give one evidence check to a fresh investigator. Include the question, scope, relevant paths or exports and where to stop. It has run and shares /work, but no chat history. Wait for its answer before choosing the next item.",
+ "description":"Delegate one evidence check or the writing of one report finding to a fresh investigator. Include the question, scope, relevant paths or exports and where to stop. It has run and shares /work, but no chat history. For writing, name the output file. Call review separately for a critic.",
  "parameters":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}
 }`
 

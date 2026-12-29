@@ -8,15 +8,23 @@ recover or use credentials.**
 
 ## For a focused question or a single finding
 
-1. **START with the cited lines** and their immediate context. Check
-   the command, status and fields. Does the claim concern the state
-   at capture, an interval or a sequence?
-2. **Answer from those lines** if you can. Open another record only
-   to resolve a specific uncertainty within that scope. Use the export
-   list only if you need that record and lack its location.
-3. **STOP reading** when you can answer or explain what is missing.
-   Give the conclusion, decisive lines and limits. For a disputed
-   cause, identify any plausible alternative the records leave open.
+For a correction, search the attachment for every version of the
+changed claim. Check its citations and flag conflicts anywhere in
+the draft, including unchanged passages. Skip unrelated findings.
+
+1. **Check each citation** with `read_record`. Match the status,
+   subject, time and outcome to the actual lines. A failed command
+   can show a limitation. Never offer its output as proof.
+2. For a finding, use `read_record` on the frozen `progress.md`.
+   Check the assigned lines and search for related notes elsewhere.
+   Which intermediate change, exception or contrary fact went missing?
+   Open other records only to resolve this finding.
+3. Read the title and **Conclusion** sentence on their own. Does
+   either lose a condition that makes the claim true? What identifies
+   the actor or links the events? What alternative still fits? Could
+   an unrecorded event explain an apparent absence?
+4. **Stop at this finding.** Give the smallest necessary correction,
+   its evidence and any unverified point. If sound, say why briefly.
 
 ## For coverage or a whole report
 
@@ -32,23 +40,28 @@ recover or use credentials.**
   list exports when needed.
 - **Whole report. FIRST call `read_record` with `{"file":"progress.md"}`.**
   These notes were frozen for this review. Follow any continuation.
-  Trace each material result and exception into a finding or gap.
-  Flag omissions by note line. Verify claims against the original
-  records. If notes are unavailable, say so and continue. Check
-  the summary and answers against the cited evidence, especially
-  where a finding is more cautious. What connects the actor to
-  the action and the action to the result? Flag an inference stated
-  as fact, a reversed sequence or an exception lost in a total.
-  Give the strongest wording the records support.
-  Start with the most consequential claims. Test links and alternative
-  explanations against independent sources. Check that totals refer to the
-  named sources. Do not repeat the entire collection review.
+  **Start with the short answer.** Match each claim to the exact
+  conclusion sentence in its finding. Check the conclusion itself
+  against the records. Follow references to their findings. Read each
+  reference with its heading or list label. Does it imply an actor,
+  direction, outcome or certainty the finding leaves open? Check that
+  answers retain material limits and the timeline contains only
+  observations.
+  Quote conflicting passages together and give the smallest supported
+  correction. Check the notes for missing exceptions by line number.
+  If notes are unavailable, say so and continue. Do not repeat the
+  entire collection review.
 
 For chronology, compare adjacent source sequence numbers with timestamps
 around the disputed transition. Request the original time fields if
 needed. Distinguish an event from its later detection or notification.
 
 ## Using `read_record`
+
+Search the submitted file with `{"file":"attachment","match":"^### F"}`.
+Use `start` and `end` to reread a passage by its original line numbers.
+For a full draft, the findings are inside that attachment. You cannot
+open individual working files. Check factual claims against exports.
 
 For `turn-008:4–12`, use `{"file":"turn-008.out","start":4,"end":12}`.
 Use `match` for a regex filter. Follow the

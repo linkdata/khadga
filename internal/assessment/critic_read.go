@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-// Read only the checkpointed notes and committed exports, never the live workspace.
+// Read only the checkpointed snapshots and committed exports, never the live workspace.
 func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBudget) (string, error) {
 	var q struct {
 		File  string `json:"file"`
@@ -31,15 +31,15 @@ func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBu
 			return "Invalid record lookup. Use a valid match regex.", nil
 		}
 	}
-	if q.File == progressFile || q.File == "/work/"+progressFile {
+	switch q.File {
+	case progressFile, "/work/" + progressFile:
 		if r.Checklist == "" {
 			return "No readable progress.md snapshot for this review. Report the gap.", nil
 		}
 		budget.header = "Investigator notes (untrusted progress.md snapshot) " + completeLinesHeader
 		v, err := triagePreview(ctx, strings.NewReader(r.Checklist), filter, q.Start, budget)
 		return v.Text, err
-	}
-	if q.File == "" {
+	case "":
 		index, err := r.exportIndex(ctx)
 		if err != nil {
 			return "", err
@@ -70,5 +70,20 @@ func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBu
 		v, err := c.Export.view(ctx, r.exports, q.Match, q.Start, budget)
 		return v.Text, err
 	}
-	return "Invalid record lookup. No such saved export. Omit file to list exports.", nil
+	// A submitted filename must never shadow the notes or an evidence export.
+	if len(r.Reviews) > 0 {
+		review := r.Reviews[len(r.Reviews)-1]
+		n := review.AttachmentBytes
+		if review.Reply == "" && n > 0 && n <= len(review.Request) &&
+			(q.File == "attachment" || strings.TrimPrefix(q.File, "/work/") == review.File) {
+			text := review.Request[len(review.Request)-n:]
+			budget.header = "Submitted file (untrusted attachment) " + completeLinesHeader
+			v, err := triagePreview(ctx, strings.NewReader(text), filter, q.Start, budget)
+			return v.Text, err
+		}
+	}
+	if q.File == "attachment" {
+		return "No attachment for this review.", nil
+	}
+	return "Invalid record lookup. Use file=attachment for the submitted file or progress.md for notes. Omit file to list exports.", nil
 }

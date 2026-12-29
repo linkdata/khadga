@@ -42,10 +42,14 @@ Place the corresponding source bullets here when supplied.
 **Interpretation** — What does it establish? Describe any contrary evidence,
 plausible alternatives and what remains uncertain.
 
+**Conclusion** — Give one short sentence that can stand alone in the
+summary with its essential qualification intact.
+
 ## 3. Chronology and incident findings
 
-Include only applicable parts. Link each event to a finding. Distinguish
-observed times from inferred order. Where warranted, cover incident scope,
+Include only applicable parts. Keep the timeline to observed events and
+link each to a finding. Explain inferred order in the findings.
+Where warranted, cover incident scope,
 cause, operational impact, indicators with context and follow-up actions.
 Identify any requested incident analysis that could not be completed in
 sections 1 and 4.

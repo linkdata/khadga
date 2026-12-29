@@ -44,6 +44,7 @@ func TestReadRecord(t *testing.T) {
 		skip string
 	}{
 		{`{"file":"{}"}`, []string{"Invalid record lookup.", "Omit file to list exports"}, "turn-001.out"},
+		{`{"file":"attachment"}`, []string{"No attachment for this review"}, "turn-001.out"},
 		{`{}`, []string{"turn-001.out\tsuccess\t", "turn-002.out\tguide", "turn-003.out\tfailed/partial"}, "filtered"},
 		{`{"file":"","match":"guide"}`, []string{"turn-002.out"}, "turn-001.out"},
 		{`{"end":2}`, []string{"turn-001.out"}, "turn-002.out"},
@@ -71,11 +72,26 @@ func TestReadRecord(t *testing.T) {
 	}
 }
 
+func TestAttachmentDoesNotShadowRecords(t *testing.T) {
+	r := savedRecords(t, "evidence")
+	r.Checklist = "notes"
+	for file, original := range map[string]string{"turn-001.out": "1: evidence", "progress.md": "1: notes"} {
+		r.Reviews = []savedReview{{Request: "draft", File: file, AttachmentBytes: len("draft")}}
+		for name, want := range map[string]string{file: original, "attachment": "1: draft", "other.md": "Invalid record lookup"} {
+			got, err := r.readRecord(t.Context(), fmt.Sprintf(`{"file":%q}`, name), outputBudget{Bytes: 1024, Tokens: 1024})
+			if err != nil || !strings.Contains(got, want) {
+				t.Fatalf("attachment %s, lookup %s: %q, %v", file, name, got, err)
+			}
+		}
+	}
+}
+
 func TestReadRecordPages(t *testing.T) {
 	data := make([]string, 12)
 	data[0] = strings.Repeat("diagnostic\n", 70)
 	r := savedRecords(t, data...)
 	r.Checklist = strings.Repeat("Keep — exception\n", 70)
+	r.Reviews = []savedReview{{Request: "Question\n" + r.Checklist, File: "draft.md", AttachmentBytes: len(r.Checklist)}}
 	r.Receipts[0].Export.Failure = "exit status 1"
 	r.Receipts[0].Request.Command = strings.Repeat("long script", 512)
 	budget := outputBudget{Bytes: 512, Tokens: 256}
@@ -83,7 +99,7 @@ func TestReadRecordPages(t *testing.T) {
 	if err != nil || !strings.Contains(page, "continue with start=") || !strings.Contains(page, " end=65]") {
 		t.Fatalf("lost page range: %q, %v", page, err)
 	}
-	for file, last := range map[string]int{"": len(data) + 1, "turn-001.out": 70, "progress.md": 70} {
+	for file, last := range map[string]int{"": len(data) + 1, "turn-001.out": 70, "progress.md": 70, "attachment": 70, "/work/draft.md": 70} {
 		for start := 1; start <= last; {
 			args := fmt.Sprintf(`{"file":%q,"start":%d}`, file, start)
 			got, err := r.readRecord(t.Context(), args, budget)
