@@ -614,12 +614,12 @@ func TestTriageNoTurnCap(t *testing.T) {
 }
 
 func TestTriageCommandDeadline(t *testing.T) {
-	x := newTriageTrial(t, "@"+readByte(0), "Done.")
+	x := newTriageTrial(t, "@default|"+readByte(0), `@long|{"command":"pwd","timeout":14400}`, "Done.")
 	x.cfg.Limits.Item = time.Millisecond
 	start := time.Now()
 	x.ops.execute = func(ctx context.Context, cfg sandbox.Config) error {
 		want := limits.Command
-		if cfg.Args[0] == "triage-worker" {
+		if cfg.Args[0] == "triage-worker" && len(x.executed) == 1 {
 			want = limits.LongCommand
 		}
 		end, ok := ctx.Deadline()
@@ -628,13 +628,16 @@ func TestTriageCommandDeadline(t *testing.T) {
 		}
 		return x.execute(ctx, cfg)
 	}
-	m := x.draft(2, 1)
-	if m.Limits["command_seconds"] != int(limits.LongCommand/time.Second) ||
+	m := x.draft(3, 2)
+	if m.Limits["command_seconds"] != int(limits.Command/time.Second) ||
+		m.Limits["long_command_seconds"] != int(limits.LongCommand/time.Second) ||
 		m.Limits["discovery_seconds"] != int(limits.Command/time.Second) {
 		t.Error("recorded limits disagree with worker deadlines")
 	}
-	if !strings.Contains(x.requests()[0], fmt.Sprintf("%d hours", limits.LongCommand/time.Hour)) {
-		t.Error("missing command limit in the opening prompt")
+	for _, want := range []string{"15 minutes", `"timeout"`, `"maximum":14400`, `"default":900`} {
+		if !strings.Contains(x.requests()[0], want) {
+			t.Errorf("missing %q in the opening request", want)
+		}
 	}
 	for _, key := range []string{"item_seconds", "item_ns", "case_seconds"} {
 		if _, ok := m.Limits[key]; ok {

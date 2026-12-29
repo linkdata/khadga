@@ -144,6 +144,10 @@ func TestDFIRCoverageReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	x.draft(11, 3)
+	if !strings.Contains(x.live.String(), "critic · session 2 · turn 1 · request") ||
+		!strings.Contains(x.live.String(), "survey · session 3 · turn 1 · assistant") {
+		t.Fatal("survey and its critic need separate monitor labels")
+	}
 	q := x.requests()
 	const targetCritic = "Check a target inventory"
 	survey := dfirOpening(t, q[4], "run", "review")

@@ -26,8 +26,8 @@ A profile name alone cannot establish use.
   is visible, list its immediate children once. Stop at profile names.
   For `d/d 64-144-2:`, use `fls -o OFFSET IMAGE 64`. **Skip `-r`.**
   Use `&&` so a later command cannot hide a failed listing.
-  Use the available readers. Mark unreadable targets blocked. Leave custom
-  decoding for later. Skip host details and broad reports such as
+  **Use installed commands. Skip custom scripts.** Mark unreadable
+  targets blocked. Skip host details and broad reports such as
   `target-info` on disks.
 - For memory, use capture metadata to identify the format and probable
   operating system.

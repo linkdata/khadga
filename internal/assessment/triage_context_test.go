@@ -50,7 +50,7 @@ func TestMonitorReviewWindow(t *testing.T) {
 	x.usage = map[int][2]int{1: {7000, 123}}
 	x.draft(4, 0)
 	monitor := x.live.String()
-	for _, part := range []string{" / 1048576 tokens", " / 262144 tokens", "previous usage 7000 in / 123 out"} {
+	for _, part := range []string{"analyst · session 1", "critic · session 2", " / 1048576 tokens", " / 262144 tokens", "previous usage 7000 in / 123 out"} {
 		if !strings.Contains(monitor, part) {
 			t.Fatalf("missing %q in request status", part)
 		}

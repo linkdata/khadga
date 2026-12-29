@@ -17,10 +17,10 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/localfile"
 	"github.com/linkdata/khadga/internal/sandbox"
 )
@@ -89,7 +89,7 @@ func (c *triageCapture) Write(p []byte) (int, error) {
 	return n, err
 }
 
-func captureTriage(ctx context.Context, cfg sandbox.Config, dir *os.File, id string, execute func(context.Context, sandbox.Config) error) (x triageExport, err error) {
+func captureTriage(ctx context.Context, cfg sandbox.Config, dir *os.File, id string, timeout time.Duration, execute func(context.Context, sandbox.Config) error) (x triageExport, err error) {
 	if err := ctx.Err(); err != nil {
 		return x, err
 	}
@@ -114,7 +114,7 @@ func captureTriage(ctx context.Context, cfg sandbox.Config, dir *os.File, id str
 		return x, errors.Join(err, syscall.Unlinkat(int(dir.Fd()), pending))
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, limits.LongCommand)
+	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	digest := sha256.New()
 	out := &triageCapture{dst: io.MultiWriter(f, digest), cancel: cancel}
@@ -131,7 +131,7 @@ func captureTriage(ctx context.Context, cfg sandbox.Config, dir *os.File, id str
 	case out.err != nil:
 		return x, out.err
 	case timedOut:
-		failure = "command deadline exceeded"
+		failure = fmt.Sprintf("command timed out after %s", timeout)
 	case runErr != nil:
 		exit, ok := errors.AsType[*exec.ExitError](runErr)
 		if !ok {

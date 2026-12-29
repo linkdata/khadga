@@ -137,8 +137,11 @@ Monitor free space on the project volume and under `/var/tmp`. There are
 no CPU, memory or disk quotas. An abrupt shutdown can leave private
 temporary files under `/var/tmp`.
 
-Khadga saves combined output in `case/exports/`. Each triage command has
-up to four hours and 128 MiB of output. Tool discovery has 15 minutes.
+Khadga saves combined output in `case/exports/`. Each triage command
+defaults to 15 minutes and has a 128 MiB output limit. The investigator
+can set `timeout` in whole seconds for one command, up to four hours.
+If the command times out, the investigator sees the failure and can
+continue. Tool discovery has 15 minutes.
 Live triage has no overall deadline. Keep an eye on model usage and
 progress through the checklist.
 
@@ -221,7 +224,11 @@ is a feasible check that could materially change the answer. The
 [report guidance](../skills/dfir-investigation/steps/report.md) suggests
 checking individual findings, asking for focused critiques on disputed
 links before drafting and then reviewing
-the whole report once. Later reviews focus on changed claims.
+the whole report once. The report critic can compare the draft with
+a snapshot of `/work/progress.md` taken when Khadga accepted the review.
+Look for the critic's `read_record` call for `progress.md` in the
+private chat. These notes help spot omissions. Check the underlying
+records for support. Later reviews focus on changed claims.
 One critique can cover a narrow answer. The chat records the actual
 exchanges. The analyst can verify a wording or citation fix directly
 against the records.
@@ -591,9 +598,15 @@ a top-level `.txt` or `.md` file can become examiner guidance.
 Watch each prompt as it is submitted, then follow returned reasoning,
 assistant text, calls, injected changes and tool results as turns complete.
 Partial stream fragments cannot authorize writes. The monitor escapes
-terminal controls. Each header shows UTC time, event number, activity,
-session, turn and role. During
-triage, compare the input estimate with the current model's window.
+terminal controls. Each header shows UTC time, event number, the active
+role, session, turn and event type.
+
+During an investigation the monitor and `case/progress.md` use `survey`
+for the initial inventory, `lead` for coordination and synthesis,
+`worker` for a delegated check and `critic` for an independent review.
+With `-brief`, the investigator is labeled `analyst`.
+
+Compare the input estimate with the current model's window.
 Previous usage comes from the preceding response in that session when
 the provider reports token counts.
 

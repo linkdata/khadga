@@ -34,6 +34,23 @@ func TestTriageSerialAssignments(t *testing.T) {
 	x.cut("tool assign", 0)
 	x.cut("tool assign", 0)
 	m := x.draft(14, 4)
+	for _, header := range []string{
+		"survey · session 1 · turn 1 · handoff",
+		"lead · session 2 · turn 1 · request",
+		"worker · session 3 · turn 1 · request",
+		"worker · session 4 · turn 1 · request",
+		"critic · session 5 · turn 1 · request",
+		"lead · session 2 · turn 3 · tool review",
+		"worker · session 6 · turn 1 · request",
+		"lead · session 7 · turn 1 · outcome",
+	} {
+		if !strings.Contains(x.live.String(), header) {
+			t.Errorf("missing monitor header %q", header)
+		}
+	}
+	if !strings.Contains(readProject(t, x.dir, "case/progress.md"), "lead · session 7") {
+		t.Fatal("progress and monitor disagree on the active role")
+	}
 	q := x.requests()
 	for _, i := range []int{3, 5, 9} {
 		prompt := dfirOpening(t, q[i], "run")

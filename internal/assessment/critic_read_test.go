@@ -75,6 +75,7 @@ func TestReadRecordPages(t *testing.T) {
 	data := make([]string, 12)
 	data[0] = strings.Repeat("diagnostic\n", 70)
 	r := savedRecords(t, data...)
+	r.Checklist = strings.Repeat("Keep — exception\n", 70)
 	r.Receipts[0].Export.Failure = "exit status 1"
 	r.Receipts[0].Request.Command = strings.Repeat("long script", 512)
 	budget := outputBudget{Bytes: 512, Tokens: 256}
@@ -82,7 +83,7 @@ func TestReadRecordPages(t *testing.T) {
 	if err != nil || !strings.Contains(page, "continue with start=") || !strings.Contains(page, " end=65]") {
 		t.Fatalf("lost page range: %q, %v", page, err)
 	}
-	for file, last := range map[string]int{"": len(data) + 1, "turn-001.out": 70} {
+	for file, last := range map[string]int{"": len(data) + 1, "turn-001.out": 70, "progress.md": 70} {
 		for start := 1; start <= last; {
 			args := fmt.Sprintf(`{"file":%q,"start":%d}`, file, start)
 			got, err := r.readRecord(t.Context(), args, budget)

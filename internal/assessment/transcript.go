@@ -215,10 +215,10 @@ func (t *transcript) record(e entry) error {
 		return err
 	}
 	t.sequence, t.last = event.Sequence, e
-	return displayEvent(t.monitor, event)
+	return displayEvent(t.monitor, event, string(event.Activity))
 }
 
-func displayEvent(monitor io.Writer, event chatEvent) error {
+func displayEvent(monitor io.Writer, event chatEvent, actor string) error {
 	if monitor == nil {
 		return nil
 	}
@@ -242,7 +242,7 @@ func displayEvent(monitor io.Writer, event chatEvent) error {
 		label += " · " + status[1:len(status)-1]
 	}
 	_, err := fmt.Fprintf(monitor, "[%s #%d] %s · session %d · turn %d · %s\n    %s\n",
-		event.Time.UTC().Format("15:04:05Z"), event.Sequence, event.Activity, event.Session, e.Turn,
+		event.Time.UTC().Format("15:04:05Z"), event.Sequence, actor, event.Session, e.Turn,
 		label, strings.ReplaceAll(text, "\n", "\n    "))
 	return err
 }

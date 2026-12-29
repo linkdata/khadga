@@ -70,6 +70,64 @@ func TestTriageReviewSnapshots(t *testing.T) {
 	}
 }
 
+func TestReviewNotesAcrossRestart(t *testing.T) {
+	x := newTriageTrial(t, "@"+readByte(0),
+		`@first:review|{"question":"Check the whole report.","file":"draft.md"}`,
+		`@notes:read_record|{"file":"progress.md","match":"^Keep","start":2,"end":2}`, "Check the exception.",
+		`@second:review|{"question":"Check the revision.","file":"draft.md"}`,
+		`@notes:read_record|{"file":"/work/progress.md"}`, "Looks good.", "Done.")
+	x.cut("tool run", 0)
+	work := filepath.Join(x.dir, ".khadga/work")
+	if err := os.WriteFile(filepath.Join(work, "draft.md"), []byte("Submitted draft"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(work, progressFile)
+	if err := os.WriteFile(notes, []byte("Keep omitted\nKeep first exception\nKeep omitted\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x.cut("call review", 0)
+	if err := os.WriteFile(notes, []byte("Revised exception"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	x.cut("tool read_record", 0)
+	x.cut("tool review", 0)
+	if x.state().Checklist != "" {
+		t.Fatal("review notes outlived their session")
+	}
+	x.draft(8, 1)
+	q := x.requests()
+	if !strings.Contains(q[2], "Submitted draft") || strings.Contains(q[2], "first exception") ||
+		!strings.Contains(q[3], "untrusted progress.md snapshot") || !strings.Contains(q[3], "2: Keep first exception") ||
+		strings.Contains(q[3], "Keep omitted") || strings.Contains(q[3], "Revised exception") {
+		t.Fatal("review lookup lost the original notes or the line selection")
+	}
+	if !strings.Contains(q[6], "1: Revised exception") || strings.Contains(q[6], "first exception") ||
+		len(x.state().Receipts) != 1 || x.state().Checklist != "Revised exception" {
+		t.Fatal("new review reused stale notes or created an export")
+	}
+}
+
+func TestReviewUnsafeNotes(t *testing.T) {
+	x := newTriageTrial(t, "@"+readByte(0), `@ask:review|{"question":"Check the draft."}`,
+		`@notes:read_record|{"file":"progress.md"}`, "Notes unavailable.", "Done.")
+	x.cut("tool run", 0)
+	notes := filepath.Join(x.dir, ".khadga/work", progressFile)
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(x.dir, "note.txt"), notes); err != nil {
+		t.Fatal(err)
+	}
+	x.cut("call review", 0)
+	if err := os.Remove(notes); err != nil {
+		t.Fatal(err)
+	}
+	x.draft(5, 1)
+	if !strings.Contains(x.requests()[3], "No readable progress.md snapshot") || strings.Contains(strings.Join(x.requests(), ""), "private-sentinel") {
+		t.Fatal("unsafe checklist exposed to reviewer or missing warning")
+	}
+}
+
 func TestTriageReviewRetry(t *testing.T) {
 	x := newTriageTrial(t, "@"+readByte(0),
 		`@wrong:review|{"question":42}`,

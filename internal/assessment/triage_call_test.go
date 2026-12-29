@@ -62,6 +62,11 @@ func TestTriageCallRecovery(t *testing.T) {
 		{"bash", `{"args":"[\"-c\",\"pwd\"]"}`},
 		{"run", `{"command":["od"]}`},
 		{"run", `{"command":"od","start":0}`},
+		{"run", `{"command":"od","timeout":0}`},
+		{"run", `{"command":"od","timeout":null}`},
+		{"run", `{"command":"od","timeout":14401}`},
+		{"run", `{"command":"od","timeout":0.5}`},
+		{"run", `{"command":"od","timeout":"15m"}`},
 		{"od", readByte(1)},
 	} {
 		name, args := tc.name, tc.args
@@ -100,6 +105,25 @@ func TestTriageCallRecovery(t *testing.T) {
 				t.Fatal("replayed the rejection or extended the session")
 			}
 		})
+	}
+}
+
+func TestSandboxTriageTimeout(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	x := newTriageTrial(t, `@slow|{"command":"sleep 30","timeout":1}`, "@retry|"+readByte(0), "Done.")
+	run := func() (Metrics, error) { return sandboxTriageFixture(t.Context(), x.dir, x.cfg, x.opts) }
+	x.interrupt = "tool run"
+	if _, err := run(); err == nil || x.interrupt != "" {
+		t.Fatalf("expected interruption after timeout: %v", err)
+	}
+	m, err := run()
+	if err != nil || m.Outcome != "TRIAGE_DRAFT" || m.Triage.Executions != 2 {
+		t.Fatalf("retry after timeout: %s, %v", m.Outcome, err)
+	}
+	if !strings.Contains(x.requests()[1], "timed out after 1s") || !strings.Contains(x.requests()[2], "success partial=false") {
+		t.Fatal("wanted a timeout followed by a successful command")
 	}
 }
 

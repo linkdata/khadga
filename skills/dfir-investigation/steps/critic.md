@@ -30,8 +30,11 @@ recover or use credentials.**
   Distinguish an unavailable source from a failed filter or unread rows.
   Check unanswered questions and unsupported negatives. Omit `file` to
   list exports when needed.
-- **Whole report.** If given a `Keep —` export, open it with
-  `read_record`. Trace material exceptions into the findings. Check
+- **Whole report. FIRST call `read_record` with `{"file":"progress.md"}`.**
+  These notes were frozen for this review. Follow any continuation.
+  Trace each material result and exception into a finding or gap.
+  Flag omissions by note line. Verify claims against the original
+  records. If notes are unavailable, say so and continue. Check
   the summary and answers against the cited evidence, especially
   where a finding is more cautious. What connects the actor to
   the action and the action to the result? Flag an inference stated

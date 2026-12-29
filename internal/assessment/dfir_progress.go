@@ -33,19 +33,27 @@ func (r *triageRun) syncProgress(text string) error {
 	return nil
 }
 
+func (r *triageRun) monitorRole() string {
+	switch {
+	case r.Phases[r.Triage.Session].Activity == sandbox.Review:
+		return "critic"
+	// The survey clears Mapping when it commits its final answer and handoff.
+	case r.Mapping || len(r.Events) > 0 && r.Events[len(r.Events)-1].Role == "handoff":
+		return "survey"
+	case r.onAssignment():
+		return "worker"
+	case r.canAssign():
+		return "lead"
+	default:
+		return "analyst"
+	}
+}
+
 func (r *triageRun) progressText() string {
 	var b strings.Builder
 	b.WriteString("# Investigation progress\n\n[Analyst's working checklist](../.khadga/work/progress.md) · [Private chat and commands](../.khadga/chat.jsonl)\n\n")
 	phase := r.Phases[r.Triage.Session]
-	role := "Analyst"
-	if phase.Activity == sandbox.Review {
-		role = "Independent critic"
-	} else if r.Mapping {
-		role = "Target survey"
-	} else if r.onAssignment() {
-		role = "Checklist assignment"
-	}
-	fmt.Fprintf(&b, "%s · session %d · %d requests · %d compactions\n\n", role, r.Triage.Session, r.Triage.Requests, r.Triage.Compactions)
+	fmt.Fprintf(&b, "%s · session %d · %d requests · %d compactions\n\n", r.monitorRole(), r.Triage.Session, r.Triage.Requests, r.Triage.Compactions)
 	fmt.Fprintf(&b, "Context window %d tokens", r.contextWindow())
 	if r.Turn > 0 && r.Triage.EstimatedTokens > 0 {
 		fmt.Fprintf(&b, " · estimated input %d tokens", r.Triage.EstimatedTokens)

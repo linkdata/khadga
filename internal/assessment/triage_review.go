@@ -18,7 +18,7 @@ import (
 
 const reviewSchema = `{
  "type":"function","name":"review",
- "description":"Ask a fresh independent critic a question. Optionally attach one UTF-8 file from /work. The critic can look up saved command output but has no other context. The answer and your submission are saved under /project/case/reviews/.",
+ "description":"Ask a fresh independent critic a question. Optionally attach one UTF-8 file from /work. The critic can look up a fresh snapshot of /work/progress.md and saved command output. The answer and your submission are saved under /project/case/reviews/.",
  "parameters":{"type":"object","properties":{"question":{"type":"string"},"file":{"type":"string"}},"required":["question"],"additionalProperties":false}
 }`
 
@@ -109,6 +109,8 @@ func (r *triageRun) requestReview(raw string) error {
 	if len(body) > maxRequestBytes || estimateTokens(string(body)) >= reviewInputLimit(r.Limits["reviewer_context_tokens"]) {
 		return errors.New("review exceeds the critic's context or request size, send a smaller excerpt")
 	}
+	// Any read failure leaves an explicit gap on lookup without blocking the review.
+	r.Checklist, _ = readWorkingText(r.work, progressFile)
 	r.Reviews = append(r.Reviews, savedReview{Request: prompt})
 	return nil
 }
@@ -153,6 +155,7 @@ func (r *triageRun) continueReview(ctx context.Context, id string) error {
 	if err := r.syncReviews(true); err != nil {
 		return err
 	}
+	r.Checklist = ""
 	locator := fmt.Sprintf("Independent review saved at /project/case/reviews/%d.reply.md", n)
 	return r.returnToAnalyst("review", id, locator, review.Reply, ". Read the saved file for the full reply.")
 }

@@ -24,8 +24,8 @@ record's timestamp and user ID objects for a later event. Saving whole
 events with `list(Evtx(f))` or `dict(event)` can silently change them.
 If you did this, reread the file before relying on those results.
 
-Use `python3` to sample an extracted log. Inspect the first record's
-keys and save only the fields needed for your check.
+If `target-query -j -f evtx` omits a needed field, sample the extracted
+log with Dissect's EVTX reader. Save only the fields needed for your check.
 
 ```python
 from dissect.eventlog.evtx import Evtx

@@ -324,7 +324,8 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 			Limits: limits.Common(cfg.Limits.FirstOutput, true),
 			Phases: []Phase{{Activity: sandbox.Validate, DurationNS: r.now().Sub(r.Started).Nanoseconds()}}}
 		r.Limits["discovery_seconds"] = int(limits.Command / time.Second)
-		r.Limits["command_seconds"] = int(limits.LongCommand / time.Second)
+		r.Limits["command_seconds"] = defaultRunSeconds
+		r.Limits["long_command_seconds"] = maxRunSeconds
 		r.Limits["review_attempts"] = cfg.Limits.Turns
 		r.Limits["context_tokens"] = cfg.Model.ContextTokens
 		r.Limits["reviewer_context_tokens"] = cfg.Model.Reviewer().ContextTokens
@@ -655,8 +656,9 @@ func (r *triageRun) appendEvents(existing []byte) error {
 		if err := r.chat.Sync(); err != nil {
 			return err
 		}
+		role := r.monitorRole()
 		for _, event := range r.Events {
-			if err := displayEvent(r.monitor, event); err != nil {
+			if err := displayEvent(r.monitor, event, role); err != nil {
 				return err
 			}
 		}

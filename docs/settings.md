@@ -55,7 +55,9 @@ take positive Go durations such as `250ms` or `1h15m`. Mount entries must
 be clean absolute paths.
 
 `limits.item` and the 48-hour case deadline apply to practice runs.
-Live triage has no overall deadline. Each command has up to four hours.
+Live triage has no overall deadline. Commands default to 15 minutes.
+The model can set `timeout` on an individual `run` call in whole seconds
+from 1 to 14,400. This field belongs to the tool call.
 To request an interim report, run `touch .khadga/report-now` in the project.
 
 `limits.turns` is a positive integer (default 32). It limits practice

@@ -9,8 +9,7 @@ import (
 	"strings"
 )
 
-// Resolve only committed exports. A lookup never runs a command or inherits
-// the investigator's preview filter, even when the command failed.
+// Read only the checkpointed notes and committed exports, never the live workspace.
 func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBudget) (string, error) {
 	var q struct {
 		File  string `json:"file"`
@@ -31,6 +30,14 @@ func (r *triageRun) readRecord(ctx context.Context, args string, budget outputBu
 		if filter, err = regexp.Compile(q.Match); err != nil {
 			return "Invalid record lookup. Use a valid match regex.", nil
 		}
+	}
+	if q.File == progressFile || q.File == "/work/"+progressFile {
+		if r.Checklist == "" {
+			return "No readable progress.md snapshot for this review. Report the gap.", nil
+		}
+		budget.header = "Investigator notes (untrusted progress.md snapshot) " + completeLinesHeader
+		v, err := triagePreview(ctx, strings.NewReader(r.Checklist), filter, q.Start, budget)
+		return v.Text, err
 	}
 	if q.File == "" {
 		index, err := r.exportIndex(ctx)

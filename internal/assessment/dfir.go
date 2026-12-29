@@ -63,8 +63,8 @@ func (r *triageRun) basePrompt() string {
 
 func (r *triageRun) taskPrompt(method string) string {
 	return fmt.Sprintf("Evidence image: %s\nDetected tools (other installed commands may work): %s\n"+
-		"Each command has up to %d hours.\n\n%s",
-		sandbox.ImagePath, strings.Join(r.Programs, ", "), limits.LongCommand/time.Hour, method)
+		"Commands default to %d minutes. Set timeout in seconds for a shorter check or a known slow job (up to %d hours).\n\n%s",
+		sandbox.ImagePath, strings.Join(r.Programs, ", "), limits.Command/time.Minute, limits.LongCommand/time.Hour, method)
 }
 
 func (r *triageRun) seedChecklist() error {

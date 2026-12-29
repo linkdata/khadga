@@ -11,10 +11,9 @@ is missing, follow `/skills/dfir-investigation/steps/collection.md`
 now. A review of the target list or an individual finding cannot tell
 you what the investigation missed.
 
-**Print the results you need to preserve** with
-`grep -nF 'Keep —' /work/progress.md`. Compare with the answered
-questions and coverage corrections. If any results are missing,
-recover them from the notes. Refresh the export after edits.
+**Read the current `Keep —` lines in `/work/progress.md`.** Compare
+them with the answered questions and coverage corrections. Restore
+missing results and qualifications in the notes.
 
 Take one result at a time. Reopen the decisive lines. Verify command
 success, subject, time and outcome. Test the strongest contrary
@@ -56,9 +55,10 @@ brief. Redact secrets. Leave missing administrative details explicit.
    last and place it first.** If shortening a claim drops the condition
    that makes it true, narrow it or leave it out of the summary.
 
-Attach the saved draft once for a **whole-report review**. Give the
-critic the export number of the current `Keep —` lines. Ask which
-exceptions went missing or which conclusions grew stronger.
+**Save the latest notes in `/work/progress.md` before calling `review`.**
+Khadga freezes them for the critic. Attach the draft once for a
+**whole-report review**. Ask the critic to compare it with the
+`progress.md` snapshot for missing exceptions and overstated claims.
 If the draft cannot fit, send sections separately and a concise
 synthesis for the overall check. Explain any review gaps.
 

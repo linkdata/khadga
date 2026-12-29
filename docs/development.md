@@ -94,9 +94,13 @@ An ordinary repeat runs again because `/work` can change. A nonempty
 export for the identical command string. These options select output
 lines and are never passed to Bash.
 
-Tool discovery has 15 minutes. A triage command has up to four hours
-and 128 MiB of combined stdout and stderr. A command timeout produces
-a failed export. The analyst can try a narrower check.
+Tool discovery has 15 minutes. Each `run` defaults to 15 minutes.
+The optional `timeout` takes 1 to 14,400 whole seconds for that call.
+For example, `{"command":"mmls /project/evidence/image.raw","timeout":60}`
+allows one minute for the entire Bash script. The supervisor records
+the selected timeout in the receipt. A timeout produces a failed export.
+Check for partial files in `/work` before retrying. Combined stdout and
+stderr are limited to 128 MiB.
 The supervisor captures and hashes the original bytes outside the sandbox.
 It sends all selected text when it fits the remaining model context and
 the relay's 16 MiB limit on the serialized request. For larger results,
@@ -242,6 +246,13 @@ command outputs with `{}` or selects lines with a request such as
 `{"file":"turn-001.out","start":4,"match":"user"}`. The critic can
 check lines the investigator never displayed, including partial output
 from failed commands. It has no shell or direct access to `/work`.
+
+When Khadga accepts a review, it freezes `/work/progress.md` in the
+checkpoint. The critic can search this snapshot with
+`{"file":"progress.md"}` using the same line ranges and filters.
+An interrupted review keeps its original snapshot. Each new review
+captures fresh notes. The chat preserves the lines the critic read.
+
 When the review window fills, Khadga requests a final answer. If the last
 lookup makes that request too large, it omits that exchange and keeps
 earlier lookups. If it was the only lookup, the critic has just the

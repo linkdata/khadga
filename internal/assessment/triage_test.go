@@ -58,9 +58,10 @@ func TestSandboxBlindTriage(t *testing.T) {
 					t.Errorf("unexpected model function %q in blind triage", got)
 				}
 				run := body.Tools[0].Function
+				props := run.Parameters.Properties
 				if !strings.Contains(run.Description, "bash -o pipefail -c") || !slices.Equal(run.Parameters.Required, []string{"command"}) ||
-					len(run.Parameters.Properties) != 3 || run.Parameters.Properties["command"] == nil || run.Parameters.Properties["start"] == nil || run.Parameters.Properties["match"] == nil {
-					t.Error("expected a Bash command and optional start and match")
+					len(props) != 4 || props["command"] == nil || props["timeout"] == nil || props["start"] == nil || props["match"] == nil {
+					t.Error("expected a Bash command and optional timeout, start and match")
 				}
 				if body.Effort != "max" {
 					t.Errorf("reasoning effort = %q, want max", body.Effort)

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"syscall"
+	"time"
 
 	"github.com/linkdata/khadga/internal/localfile"
 )
@@ -104,7 +105,7 @@ func (r *triageRun) captureRequest(ctx context.Context, c *triageReceipt) error 
 	cfg.Args = []string{"triage-worker"}
 	cfg.Stdin = bytes.NewReader(raw)
 	id := fmt.Sprintf("turn-%03d", r.Triage.Executions+1)
-	c.Export, err = captureTriage(ctx, cfg, r.dir, id, r.execute)
+	c.Export, err = captureTriage(ctx, cfg, r.dir, id, time.Duration(c.Request.Timeout)*time.Second, r.execute)
 	c.Export.Guide = cfg.Guides
 	if err != nil {
 		return err

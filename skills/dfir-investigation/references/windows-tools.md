@@ -45,7 +45,12 @@ An aggregate cannot identify the peer, content or outcome of one operation.
 target-query -j -f sru.network_data /project/evidence/image.raw > traffic.jsonl 2> traffic.err
 ```
 
-Check registry types before decoding. Preserve raw binary values and
-identify their format before interpreting them. Check for companion
-journals when examining databases. For raw matches, establish the
-offset, allocation and owning object before attributing content to a file.
+For Registry keys and values, start with `target-reg`. For cells in an
+extracted hive, use `dissect.regf.RegistryHive(f).walk()` on a binary
+file handle. It yields `(offset, allocated, cell)`. `True` means allocated.
+**An unallocated cell alone cannot prove a deletion.**
+Check value types and preserve raw bytes before interpreting binary data.
+
+Check for companion journals when examining databases.
+For raw matches, establish the offset, allocation and owning object
+before attributing content to a file.

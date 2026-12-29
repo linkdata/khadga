@@ -16,6 +16,11 @@ or displaying sensitive records. Redact secrets in all output.
 Assess exposure using account and audit metadata. **Never request,
 recover or use credentials.**
 
+**Use installed tools first.** Do not write a script for a task an
+installed command handles. Prefer installed libraries for Python.
+If a reader falls short or before writing a custom parser, read
+`/skills/dfir-investigation/references/examine.md`.
+
 Work methodically and carefully. Stay within the examiner's sources,
 subjects and time range, even when checking another explanation.
 If the output size is uncertain, save it in `/work` without secrets.
