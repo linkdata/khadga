@@ -44,7 +44,9 @@ disappear in a total or a description of the final state?
 
 **STOP** when resolved or blocked. Return the answer and any such
 exception, each with its own successful export lines. Include the
-decisive values, limits and reusable path. Skip new leads and tables.
+decisive values, limits and reusable path. **Name material rows or
+fields you grouped or left out.** Give the export lines or path and
+filter to reopen them. Say which parts you did not check. Skip tables.
 
 **If the link is inferred**, separate what the records show from
 what might explain it. Give the best competing explanation and the
@@ -54,4 +56,4 @@ check that distinguishes them, or say what evidence is missing.
 > (turn-014:6). A restarted ten seconds later (turn-015:9).
 > Inferred — The request may explain the restart. A watchdog could
 > also have triggered it. The service log lacks the caller's identity.
-> Extract in /work/restarts.jsonl.
+> Omitted from this summary — retry details in turn-015:10–14.

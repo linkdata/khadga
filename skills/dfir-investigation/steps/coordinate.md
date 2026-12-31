@@ -23,6 +23,7 @@ to choose one.
    lines using `/skills/dfir-investigation/references/records.md`.
    Save material results, exceptions and blockers as cited `Keep —`
    lines in `/work/progress.md`, including checks you settled yourself.
+   Keep pointers to omitted details and follow-up exports on those lines.
    Update the relevant box now. Print the edit and next open question.
    For safe edits read `/skills/dfir-investigation/references/checks.md`.
 

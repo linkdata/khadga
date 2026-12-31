@@ -201,6 +201,11 @@ open other working files by name. Khadga checks the entire export's digest
 even for a one-line lookup. The critic has no shell, write access or
 direct access to the image.
 
+When a summary groups rows or leaves out material fields, look for a
+pointer to the detailed records on the corresponding `Keep —` line.
+Writers and critics should check those records and any follow-up exports
+before reporting an absence. A summary alone establishes only what it shows.
+
 Inspect `case/reviews/1.request.md` and `case/reviews/1.reply.md` together,
 then repeat for each numbered review. The
 investigator receives the reply and its path, or just the path for a
@@ -225,24 +230,33 @@ can correct an omission, refute an objection with evidence or explain
 what remains unknown. The skill calls for continued work while there
 is a feasible check that could materially change the answer. The
 [report guidance](../skills/dfir-investigation/steps/report.md) asks
-the lead to delegate each finding to a fresh writer, send the resulting
-file to a separate critic and record its decision in the writing
-checklist. Each writer supplies a short, qualified conclusion. The lead
-keeps each claim with its evidence in one finding and uses neutral
-references elsewhere. Each question still gets a direct answer with
-its limits. The lead copies selected conclusions verbatim into the short
-answer and limits the timeline to observations. A whole-report critic
-checks the wording against the findings and compares the draft with a
-snapshot of `/work/progress.md` taken when Khadga accepted the review.
+the lead to plan one finding per event sequence in `/work/progress.md`
+before drafting. Each entry names its file, subject, boundaries, sources
+and the questions it helps answer. One writer covers the sequence even
+when several questions rely on it. A separate critic checks the claims
+and looks just beyond the boundaries for missed events. Before the next
+assignment the lead checks objections against records, edits the affected
+findings and reopens them to check every version of the claim. Look for each
+decision in the next checklist snapshot, including the old and revised
+words or the evidence for rejecting an objection. A disputed link
+between sequences gets its own short finding and review.
+
+Before editing, the lead sends the joined findings to a fresh critic.
+The critic checks conclusions and stronger claims in the body against
+the records, including unchanged text, and flags repeated accounts.
+Each sequence gets one detailed account. The lead replaces duplicates
+with references and compares the edits with the originals for missing steps
+and stronger wording. Each question still gets a direct answer with
+its limits and finding IDs. The lead copies selected conclusions verbatim
+into the short answer and limits the timeline to observations. A
+whole-report critic starts with the decisions in the frozen snapshot of
+`/work/progress.md` and searches the draft by subject and old wording.
 Look for the critic's `read_record` call for `progress.md` in the
 private chat. These notes help spot omissions. Check the underlying
 records for support. For a material correction, the lead attaches
 the revised report and asks the critic to check the changed claim
 wherever it appears. If only excerpts fit, the lead lists the sections
 left unchecked.
-One critique can cover a narrow answer. The chat records the actual
-exchanges. The analyst can verify a wording or citation fix directly
-against the records.
 
 **To request an interim report**, open another terminal in the same
 project and run `touch .khadga/report-now`. Leave this file empty.

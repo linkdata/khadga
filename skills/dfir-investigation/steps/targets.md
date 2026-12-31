@@ -21,6 +21,9 @@ A profile name alone cannot establish use.
   **Use offsets to identify partitions.** Copy the start and any
   listed length in sectors or bytes. Cite the header and the entry's
   export line. Record the offset base and sector size when known.
+  If a VMDK error repeats the directory in the path, run Sleuth Kit
+  from the image directory using just the filename, for example
+  `cd /project/evidence && mmls -i vmdk image.raw`. Do the same for `fls`.
   Skip row and slot numbers unless a tool requires one.
   List each accessible filesystem root once. If a profile directory
   is visible, list its immediate children once. Stop at profile names.

@@ -6,20 +6,38 @@ decisions to others. Redact secrets in all output.
 Assess exposure using account and audit metadata. **Never request,
 recover or use credentials.**
 
+## For a challenge to the joined findings
+
+**Test each inference, including unchanged text.** Start with every
+conclusion. Then search the body for stronger versions, especially
+claims about actors, causes, changes of state and absolute negatives.
+Compare accounts of the same event side by side.
+
+Use `read_record` to check the decisive fields. Could the records be
+accurate while the claim is false? What else fits? Distinguish a
+recorded state from a transition, an attempt from its outcome and an
+unsuccessful search from proof of absence.
+
+Quote each unsupported claim with its location and record lines.
+Identify repeated passages and which account has the fullest support.
+List any unchecked findings. Leave rewriting to the lead. Stop here.
+
+## For a correction
+
+**Check only the correction.** Search the attachment by subject and
+old wording. Verify citations. Quote any conflicting passage with
+its line number. Then stop.
+
 ## For a focused question or a single finding
 
-For a correction, search the attachment for every version of the
-changed claim. Check its citations and flag conflicts anywhere in
-the draft, including unchanged passages. Skip unrelated findings.
-
-1. **Check each citation** with `read_record`. Match the status,
-   subject, time and outcome to the actual lines. A failed command
-   can show a limitation. Never offer its output as proof.
-2. For a finding, use `read_record` on the frozen `progress.md`.
-   Check the assigned lines and search for related notes elsewhere.
-   Which intermediate change, exception or contrary fact went missing?
-   Open other records only to resolve this finding.
-3. Read the title and **Conclusion** sentence on their own. Does
+1. **Finding to records.** Check each citation with `read_record`.
+   Match status, subject, time and outcome to the actual lines.
+2. **Records to finding.** Check the sequence and related notes in
+   the frozen `progress.md`. Trace the subject through the exports,
+   including skipped rows just beyond each boundary. Cite missing
+   steps, exceptions or misplaced events and their effect. For a link
+   between findings, test the link itself.
+3. Read each heading and the **Conclusion** sentence on their own. Does
    either lose a condition that makes the claim true? What identifies
    the actor or links the events? What alternative still fits? Could
    an unrecorded event explain an apparent absence?
@@ -39,18 +57,15 @@ the draft, including unchanged passages. Skip unrelated findings.
   Check unanswered questions and unsupported negatives. Omit `file` to
   list exports when needed.
 - **Whole report. FIRST call `read_record` with `{"file":"progress.md"}`.**
-  These notes were frozen for this review. Follow any continuation.
-  **Start with the short answer.** Match each claim to the exact
-  conclusion sentence in its finding. Check the conclusion itself
-  against the records. Follow references to their findings. Read each
-  reference with its heading or list label. Does it imply an actor,
-  direction, outcome or certainty the finding leaves open? Check that
-  answers retain material limits and the timeline contains only
-  observations.
-  Quote conflicting passages together and give the smallest supported
-  correction. Check the notes for missing exceptions by line number.
-  If notes are unavailable, say so and continue. Do not repeat the
-  entire collection review.
+  **Start with the review decisions.** For each material correction,
+  search the attachment for the old words and the subject. Compare
+  paraphrases with the corrected wording. Quote surviving conflicts
+  with line numbers. Give the smallest supported fix.
+  Match the short answer to the exact conclusions. Check the conclusions
+  against records. Do headings, answers or references imply an actor,
+  cause or outcome the finding leaves open? Check the timeline for
+  inferences and the notes for missing exceptions. If notes are
+  unavailable, say so and continue. Skip the full collection review.
 
 For chronology, compare adjacent source sequence numbers with timestamps
 around the disputed transition. Request the original time fields if
@@ -61,14 +76,16 @@ needed. Distinguish an event from its later detection or notification.
 Search the submitted file with `{"file":"attachment","match":"^### F"}`.
 Use `start` and `end` to reread a passage by its original line numbers.
 For a full draft, the findings are inside that attachment. You cannot
-open individual working files. Check factual claims against exports.
+open individual working files.
 
 For `turn-008:4–12`, use `{"file":"turn-008.out","start":4,"end":12}`.
 Use `match` for a regex filter. Follow the
 continuation for relevant omitted lines. A range or filter miss cannot
 establish absence. Label anything you could not check unverified.
 
-Could a filter, decoder or grouping have produced the apparent result?
+Before accepting an absence, check the source and follow-up exports.
+Could a summary, filter, decoder or grouping have hidden the detail?
+If only a summary is available, flag the source as unverified.
 If two reads of one record disagree, flag the affected claims.
 Ask the analyst to recheck the fields at the source if possible.
 Otherwise state what remains unverified.
