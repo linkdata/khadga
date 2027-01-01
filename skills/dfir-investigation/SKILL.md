@@ -50,5 +50,5 @@ an interim answer, give the result so far, its basis and the main gap.
 ## Platform guides
 
 - Windows disk — `/skills/dfir-investigation/references/windows.md`
-- Linux disk — `/skills/dfir-investigation/references/linux.md`
+- Linux disk or live response — `/skills/dfir-investigation/references/linux.md`
 - Memory — `/skills/dfir-investigation/references/memory.md`

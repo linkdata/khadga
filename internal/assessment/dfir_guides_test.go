@@ -141,8 +141,9 @@ printf '%%s' '%s' > /work/times.md`, notes, topic)
 	// Run the analyst's actual checklist setup after the survey handoff.
 	_, example, _ := strings.Cut(investigation.Questions, "```bash\n")
 	setup, _, ok := strings.Cut(example, "```")
-	_, template, found := strings.Cut(investigation.Questions, "\n## Sources\n")
-	if !ok || !found || !strings.Contains(template, "## Questions\n") {
+	_, template, found := strings.Cut(investigation.Questions, "\n## Source coverage\n")
+	_, questions, haveQuestions := strings.Cut(template, "## Questions\n")
+	if !ok || !found || !haveQuestions || questions == "" {
 		t.Fatal("missing source and question checklist or setup example")
 	}
 	// Complete one check and reopen the same checklist without losing edits.
@@ -150,8 +151,8 @@ printf '%%s' '%s' > /work/times.md`, notes, topic)
 	if !strings.HasPrefix(first, "- [ ] ") {
 		t.Fatal("expected an open source check")
 	}
-	checklist := notes + "\n\n## Sources\n" + strings.Replace(template, "- [ ]", "- [x]", 1)
-	reopen := setup + `sed -i '/^## Sources$/,/^- \[ \]/s/^- \[ \]/- [x]/' /work/progress.md
+	checklist := notes + "\n\n## Source coverage\n" + strings.Replace(template, "- [ ]", "- [x]", 1)
+	reopen := setup + `sed -i '/^## Source coverage$/,/^- \[ \]/s/^- \[ \]/- [x]/' /work/progress.md
 ` + setup + "cat /work/times.md"
 	x := newTriageTrial(t,
 		fmt.Sprintf(`@write|{"command":%q}`, script),
@@ -179,7 +180,10 @@ printf '%%s' '%s' > /work/times.md`, notes, topic)
 		t.Fatalf("resumed investigation got %+v, %v", m.Triage, err)
 	}
 	got := readProject(t, x.dir, "case/exports/turn-002.out")
-	if strings.Count(got, first) != 1 || !strings.HasSuffix(got, topic) || x.state().Checklist != checklist {
+	if got != notes+strings.Repeat("## Questions\n"+questions, 2)+topic {
+		t.Fatal("expected survey notes on first open, questions on both opens and the shared topic")
+	}
+	if x.state().Checklist != checklist {
 		t.Fatal("working files lost across restart and handoff")
 	}
 	if readProject(t, x.dir, "case/exports/turn-004.out") != "- [ ] Revisit clock change\n" {

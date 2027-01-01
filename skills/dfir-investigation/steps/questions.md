@@ -5,50 +5,54 @@ verify answers and connect findings. **Delegate every evidence read
 with `assign`. Never inspect inputs yourself.** Use `run` for your
 notes, guides, returned records and report.
 
-**During collection, ONE uncertainty per assignment.** Sources and Questions below track
-coverage. Never send a whole heading, inventory or list of tasks.
-Write one question about a specific subject and interval. What single
-observation would settle it? **If you could answer part and leave
-another part open, split it.** Keep the rest on your checklist.
-
-**First call** — run this Bash block to open the checklist. Keep the
-Sources heading and edit the file in place.
+**The survey is done. Start investigating.** Work from the Questions.
+Use Source coverage to check for gaps as you go. Open the checklist in
+`/work/progress.md` and edit it in place.
 
 ```bash
 set -e
-if ! grep -Fxq '## Sources' /work/progress.md; then
+if ! grep -Fxq '## Source coverage' /work/progress.md; then
     if test -f /work/progress.md; then cat /work/progress.md; fi
     printf '\n\n' >> /work/progress.md
-    sed -n '/^## Sources$/,$p' /skills/dfir-investigation/steps/questions.md >> /work/progress.md
+    sed -n '/^## Source coverage$/,$p' /skills/dfir-investigation/steps/questions.md >> /work/progress.md
 fi
-sed -n '/^- \[ \]/p' /work/progress.md
+sed -n '/^## Questions$/,$p' /work/progress.md
 ```
 
-**Next call — `assign`.** Resume the active question if one exists.
-Otherwise start with this single clock check. Adapt the source to
-the survey in `/work/progress.md`.
+## Repeat for each open question
 
-```json
-{"question":"In the primary system log on /project/evidence/S1, does time go backwards in record order? Read /skills/dfir-investigation/references/correlate.md. Stop at the first bracketing pair, the end of the stream or a specific blocker."}
-```
-
-1. Ask `review` to test the first sequence. Read
-   `/skills/dfir-investigation/steps/coordinate.md` and the matching
-   platform guide named in `/skills/dfir-investigation/SKILL.md`.
-   Investigate the cause and any later changes separately.
-2. **Update `/work/progress.md` BEFORE the next assignment.** Write
-   a short `Keep —` line for each material result or exception.
-   Put the observation, exact citations and limits on the same line.
-   Label inferred links and name the alternative. Revise corrections
-   in place. Print the edit and next question.
+1. **Call `assign` for ONE observation.** Resume the active check or
+   test the strongest lead for compromise. If you have no lead, ask
+   for one candidate event from one promising source. Check host and
+   time before linking observations. Skip general inventories.
+2. **After each answer, your next call is `run`.** Verify the decisive
+   export lines and update `/work/progress.md` before assigning again.
+   Record the answer or blocker, limits and next test on the relevant
+   row. Keep a cited `Keep —` line for each material observation or
+   exception. Correct superseded notes in place. Label inferred links and
+   name the alternative. A worker's file alone will not reach the critic.
 
    > Keep — Job A failed at 09:12 (turn-008:4). Retry accepted at 09:16 (turn-011:2). Completion unknown.
-3. Before drafting, follow `/skills/dfir-investigation/steps/collection.md`
-   for coverage review. Then follow `/skills/dfir-investigation/steps/report.md`.
-   Delegate writing and review separately for each finding. Keep using
-   tools until submission. A plain text reply ends the investigation.
+3. Follow the evidence to an outcome. Test another explanation.
+   Use `/skills/dfir-investigation/steps/coordinate.md` to split broad
+   checks and `/skills/dfir-investigation/references/correlate.md` for
+   sequences. Ask `review` to test the first sequence.
 
-## Sources
+**The worker sees no chat history.** Start with Read and the exact guide
+path. Ask one short question with a source, interval and stopping point. Leave the
+method to the worker. Skip background, commands and lists of outputs.
+Replace this fictional example with a lead from your survey.
+
+```json
+{"question":"Read /skills/dfir-investigation/references/execution.md. Did job A in jobs.log start after the retry at 09:16? Stop at the outcome or the next log gap."}
+```
+
+Before drafting, follow `/skills/dfir-investigation/steps/collection.md`
+for coverage review. Then follow `/skills/dfir-investigation/steps/report.md`.
+Delegate writing and review separately for each finding. Keep using
+tools until submission. A plain text reply ends the investigation.
+
+## Source coverage
 
 - [ ] Does source record order agree with the timestamps? Check both sides of any reversal.
 - [ ] Establish time basis, restarts and gaps

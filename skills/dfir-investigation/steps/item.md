@@ -11,19 +11,21 @@ steps below. Save the finding and return to the lead.
 
 ## Evidence check
 
-**Resolve ONE uncertainty, then return immediately.** Even if asked
-for several things, take only the first independently answerable
-question. Leave the others to the lead. For an inventory request,
-identify one relevant candidate and stop. State the scope you checked.
+**Resolve ONE uncertainty, then return immediately.** State the scope
+you checked. The lead maintains the checklist and decides what comes next.
 
 **Use installed tools first.** Do not write a script for a task an
 installed command handles. Prefer installed libraries for Python.
 If a reader falls short or before writing a custom parser, read
 `/skills/dfir-investigation/references/examine.md`.
 
-1. Read the named guide or choose one from
-   `/skills/dfir-investigation/SKILL.md`. Use only the relevant
-   check. The lead owns the wider workflow and `/work/progress.md`.
+1. **First read the guide named in the question.** If none is named,
+   choose by source.
+   - Linux disk or live response — `/skills/dfir-investigation/references/linux.md`
+   - Windows disk — `/skills/dfir-investigation/references/windows.md`
+   - Memory — `/skills/dfir-investigation/references/memory.md`
+
+   Use just the relevant check. The lead owns `/work/progress.md`.
 2. **Before each command, what is still missing?** Reuse saved
    records and extracts, especially after compaction. Save large
    output in a distinct file in `/work`. Check status and size.
@@ -31,7 +33,8 @@ If a reader falls short or before writing a custom parser, read
    question. Skip checksums of notes and reuse hashes for unchanged files.
    Show only the deciding rows with identifiers and times.
 3. Verify the match against the original records. For a link, show
-   both ends and check for contrary evidence. If blocked, try a
+   both ends and the field connecting them. Count copied events once.
+   Check for contrary evidence and verify outcomes. If blocked, try a
    feasible alternative for this same question. A missing record
    only tells you what was absent from the coverage you checked.
 
@@ -57,3 +60,7 @@ check that distinguishes them, or say what evidence is missing.
 > Inferred — The request may explain the restart. A watchdog could
 > also have triggered it. The service log lacks the caller's identity.
 > Omitted from this summary — retry details in turn-015:10–14.
+
+**If the lead asks for a list of checks, answer just the first
+independently answerable question.** For a broad inventory, return
+one relevant candidate and where to check it. Leave the rest to the lead.

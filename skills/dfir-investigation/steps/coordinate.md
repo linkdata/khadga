@@ -10,14 +10,10 @@ to choose one.
    source or to identify, date and explain an event is too broad.
    If the subject is unknown, find one candidate first. Leave
    attribution, consequences and other candidates for later checks.
-2. **Call `assign` with one short question and a stop condition.**
-   Name the subject, interval, source path and exact guide. The
-   investigator sees only your question and the shared files.
-   Skip command recipes, numbered lists and requests for tables.
-
-   ```json
-   {"question":"In /work/requests.jsonl, did job A start at the sign-in in turn-008:17? Read /skills/dfir-investigation/references/execution.md. Stop at the matching outcome or a gap in that session."}
-   ```
+2. **Call `assign` with one short question.** Start with the guide's
+   full path. Name the source, interval and stopping point. The
+   investigator sees only this question and shared files. Reuse an
+   existing extract by path. Skip command recipes and task lists.
 
 3. **Record the answer before delegating again.** Check the decisive
    lines using `/skills/dfir-investigation/references/records.md`.

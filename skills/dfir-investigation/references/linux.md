@@ -1,21 +1,30 @@
-# Linux disk
+# Linux disk and live response
 
-1. Locate roots, separate mounts and inaccessible filesystems. Identify the
-   distribution, hostname, clock settings, boot intervals and log retention.
-   Verify the time basis of records that lack a year or offset.
-2. For account changes read `/skills/dfir-investigation/references/security.md`.
-   Relate numeric users and groups to accounts. Compare authentication,
-   privilege changes and session records with the journal and rotated logs.
-   Track each interval, including gaps and overlaps.
-3. For launches read `/skills/dfir-investigation/references/execution.md`.
-   Compare service units, timers, cron and startup files with actual
-   activations and process records. Check package installation times.
-   Shell history can be incomplete or lack timestamps.
-4. Trace file activity through ownership, metadata, application history,
-   downloads, archives and deletion records. For data movement read
-   `/skills/dfir-investigation/references/transfers.md`.
-5. Compare audit and security events with other sources. Record missing
-   logs, rotation boundaries and parser failures that affect conclusions.
+Use the check that answers your question. Establish the time basis
+before combining records. Use the target's accounts, packages and clock.
+Sandbox tools can display local user names and times. Check numeric IDs
+and convert timestamps with the target's offset.
 
-Use the mounted image or verified exports. The worker's own accounts,
-packages and clock do not describe the target.
+- **Time and scope.** Locate roots, separate mounts and gaps. Verify
+  host, distribution, boot interval, time zone and log rotation.
+  Logs can predate the current boot. Establish the year and offset
+  of local timestamps. Use collection logs to date individual observations.
+  Record missing logs, inaccessible mounts and parser failures.
+- **Account or privilege.** Read `/skills/dfir-investigation/references/security.md`.
+  Map numeric IDs. Follow authentication through session and privilege
+  records in the journal and rotated logs. Check restrictions, denials
+  and whether a package created the account.
+- **Service access.** Match a request to the service's error or audit
+  record, then to a process or file change. Check the client endpoint,
+  request identity and time. A response code alone cannot prove execution.
+- **Launch or persistence.** Read `/skills/dfir-investigation/references/execution.md`.
+  Compare unit, timer, cron or startup changes with actual activations.
+  Look for removal after use. Shell history can lack reliable times
+  and does not establish success.
+- **Process.** Check parent, start time and effective user. Identify
+  what a deleted path refers to — working directory, executable or
+  open file. Match mappings and descriptors by filesystem and inode.
+  Check for PID and inode reuse.
+- **File.** Follow ownership, timestamps and earlier names through
+  downloads, archives and deletion records. For transfers read
+  `/skills/dfir-investigation/references/transfers.md`.

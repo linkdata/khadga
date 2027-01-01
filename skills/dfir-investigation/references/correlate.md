@@ -35,3 +35,8 @@ before summarizing. Include failures, interruptions and returns.
   result? Test the strongest alternative. A later success cannot
   establish an earlier outcome. A missing object now cannot rule out
   past use. Save exceptions and uncertainty with the sequence.
+
+When comparing captures, date each observation. A collector can list
+processes and sockets minutes apart. Compare overlapping log records
+before counting events. A copied log may preserve a longer interval
+without independently confirming anything in the overlap.
