@@ -10,11 +10,13 @@ configuration or request to the last observed effect.
   the target from settings that govern when it runs.
 - [ ] Did it start? Compare process, scheduler or service history with
   independent launch traces such as Windows Prefetch. Check failures
-  and later retries. Treat installation, command text and linked files
-  as leads.
+  and later retries. For each stage, separate the instructions you
+  decoded from the actions you observed. A later artifact can support
+  several possible launch paths.
 - [ ] What did it do? Test the expected effect against output files,
-  system changes or process results. For remote activity, look for a
-  link between the initiating session and the receiving process.
+  system changes or process results. A removal command and later
+  absence alone cannot establish what removed a file or when.
+  For remote activity, link the initiating session to the receiver.
 
 If reputation matters, compute SHA-256 from the recovered file before
 using `virustotal`. Record the file, digest, lookup source and retrieval

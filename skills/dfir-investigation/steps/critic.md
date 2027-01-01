@@ -36,7 +36,8 @@ its line number. Then stop.
    the frozen `progress.md`. Trace the subject through the exports,
    including skipped rows just beyond each boundary. Cite missing
    steps, exceptions or misplaced events and their effect. For a link
-   between findings, test the link itself.
+   between findings, test the link itself. For a list, did the search
+   enumerate candidates or just confirm names already known?
 3. Read each heading and the **Conclusion** sentence on their own. Does
    either lose a condition that makes the claim true? What identifies
    the actor or links the events? What alternative still fits? Could
