@@ -406,7 +406,8 @@ func (r *triageRun) tool(ctx context.Context) error {
 	if err := r.captureRequest(ctx, &c); err != nil {
 		return err
 	}
-	c.Budget, err = r.outputRoom(c.CallID, r.workPrefix(c))
+	prefix := r.workPrefix(c)
+	c.Budget, err = r.outputRoom(c.CallID, prefix)
 	if err != nil {
 		return err
 	}
@@ -414,10 +415,9 @@ func (r *triageRun) tool(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	text := c.View.Text
-	c.PreviewSHA256 = hash(text)
+	text := prefix + c.View.Text
+	c.PreviewSHA256 = hash(c.View.Text)
 	c.View.Text = ""
-	text = r.workPrefix(c) + text
 	return r.finishTool(e, started, text, c.Export.Failure, &c)
 }
 

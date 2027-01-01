@@ -172,9 +172,9 @@ For a bounded read, save the output in `/work`, check that the command
 succeeded, then select rows. Confirm observations from partial output
 with a successful read.
 
-The model sees all selected text
-that fits the remaining token budget and the 16 MiB request ceiling. For larger
-results it can repeat the same command with `start` to continue at a
+The model sees a [page of output](development.md#triage-commands-and-exports)
+sized to leave room for follow-up work. For large results it can repeat
+the same command with `start` to continue at a
 line number or `match` to filter by regular expression. These options
 can reuse the latest successful export after verification. An ordinary
 repeat runs again and may see changes to `/work`. The model can also

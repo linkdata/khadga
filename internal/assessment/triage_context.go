@@ -32,11 +32,10 @@ func estimateTokens(text string) int {
 	return tokens
 }
 
-// Size the closing request with the call already present and an empty
-// result. The remaining room is available for the numbered output.
-func (r *triageRun) outputRoom(id, prefix string) (outputBudget, error) {
+// Size the closing request with the call and receipt but no output yet.
+func (r *triageRun) outputRoom(id, workPrefix string) (outputBudget, error) {
 	window := r.Limits["context_tokens"]
-	reply, err := json.Marshal(responses.ChatResult{Type: "function_call_output", ID: id, Output: &prefix})
+	reply, err := json.Marshal(responses.ChatResult{Type: "function_call_output", ID: id, Output: &workPrefix})
 	if err != nil {
 		return outputBudget{}, err
 	}
@@ -56,9 +55,13 @@ func (r *triageRun) outputRoom(id, prefix string) (outputBudget, error) {
 			tokens += next - estimateTokens(string(ordinary))
 		}
 	}
-	// If the call itself already fills the context, keep enough room for
-	// a receipt. Compaction can rebuild the request without reasoning.
-	return outputBudget{Bytes: max(512, maxRequestBytes-len(closing)), Tokens: max(256, inputLimit(window)-tokens-1)}, nil
+	room := inputLimit(window) - tokens - 1
+	// Only run results carry a work prefix. Leave room for follow-up calls.
+	if workPrefix != "" {
+		room = min(room, (r.handoffTokens()-tokens)/10)
+	}
+	// Even at the threshold, keep enough space for a receipt.
+	return outputBudget{Bytes: max(512, maxRequestBytes-len(closing)), Tokens: max(256, room)}, nil
 }
 
 func (r *triageRun) handoffTokens() int {

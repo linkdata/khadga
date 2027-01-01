@@ -9,13 +9,20 @@ import (
 	"testing"
 )
 
+// A long command can still make a work record too large to carry forward
+// even when the displayed output is short.
+func oversizedWorkCall() string {
+	return "@" + strings.Replace(readByte(0), "-An", "-An"+strings.Repeat(" ", workingIndexBytes), 1)
+}
+
 func TestTriageCompactionRetainsLocator(t *testing.T) {
 	const index = "Check the second byte. See offsets.md."
 	row := strings.Repeat("x", 100)
 	large := strings.Repeat(row+"\n", 620)
 	for _, note := range []string{summaryABC, strings.Repeat("n", workingIndexBytes+1)} {
-		x := newTriageTrial(t, "@"+readByte(0), note, "@"+readByte(1), draftABC)
+		x := newTriageTrial(t, oversizedWorkCall(), note, "@"+readByte(1), draftABC)
 		x.cfg.Model.ContextTokens = 32_768
+		x.closeAfter(1)
 		x.recordOutputs(large, "second record")
 		x.cut("tool run", 0)
 		if err := os.WriteFile(filepath.Join(x.dir, ".khadga/work/progress.md"), []byte(index), 0600); err != nil {
@@ -165,7 +172,7 @@ func TestTriageNoRoomForSummary(t *testing.T) {
 }
 
 func TestTriageFailedDisplayLocator(t *testing.T) {
-	x := newTriageTrial(t, "@"+readByte(0), summaryABC, draftABC)
+	x := newTriageTrial(t, oversizedWorkCall(), summaryABC, draftABC)
 	x.firstDiagnostic(strings.Repeat("diagnostic\n", 1100), &exec.ExitError{})
 	x.closeAfter(1)
 	x.draft(3, 1)

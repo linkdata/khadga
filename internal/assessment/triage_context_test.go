@@ -58,41 +58,81 @@ func TestMonitorReviewWindow(t *testing.T) {
 }
 
 func TestTriageLargeContextRestart(t *testing.T) {
-	x := newTriageTrial(t, "@"+readByte(0), "@next|"+readByte(1), "Second byte read.", "done")
-	x.cfg.Model.ContextTokens = 1 << 20
-	// Each result exceeds 1 MiB. Only the second crosses half the token window.
+	x := newTriageTrial(t, "@"+readByte(0), "@next|"+readByte(1), "Second byte read.")
+	x.cfg.Model.ContextTokens = 8 << 20
+	// Each result exceeds 1 MiB but fits its share of a large window.
 	part := strings.Repeat(strings.Repeat("x", 4096)+"\n", 280)
 	x.recordOutputs(part+"first end", part+"second end")
 	x.cut("tool run", 0)
-	m := x.draft(4, 2)
+	m := x.draft(3, 2)
 	requests := x.requests()
 	if len(requests[1]) <= 1<<20 || !strings.Contains(requests[1], "first end") || strings.Contains(requests[1], "tool_choice") {
 		t.Fatal("large result was lost or compacted before the token threshold")
 	}
 	if len(requests[2]) <= 2<<20 || !strings.Contains(requests[2], "second end") ||
-		!strings.Contains(requests[2], `"tool_choice":"none"`) || !strings.Contains(x.live.String(), "context limit") ||
-		m.Triage.Compactions != 1 || m.Limits["request_bytes"] != 16<<20 {
-		t.Fatal("expected token-driven compaction after the second result")
+		m.Triage.Compactions != 0 || m.Limits["request_bytes"] != 16<<20 {
+		t.Fatal("a fixed byte limit truncated a result with room to spare")
+	}
+}
+
+func TestTriageRunShare(t *testing.T) {
+	const read = `{"command":"od -An -v -tx1 -w1 /project/evidence/S1"`
+	x := newTriageTrial(t, "@"+read+`}`, "@more|"+read+`,"start":2}`, "@tail|"+read+`,"match":"tail"}`, "Done.")
+	x.cfg.Model.ContextTokens = 1_000_000
+	x.cfg.Limits.HandoffPercent = 40
+	x.usage = map[int][2]int{0: {19_500, 500}, 1: {119_500, 500}, 2: {398_000, 500}}
+	// A line count cannot bound the display of escaped binary data.
+	raw := "header\n" + strings.Repeat("^@", 150_000) + "\ntail"
+	x.recordOutputs(raw)
+	x.cut("tool run", 0)
+	x.cut("tool run", 0)
+	m := x.draft(4, 1)
+	results := x.state().Receipts
+	// Allow for the receipt and closing instructions. Near handoff the floor wins.
+	for i, want := range []int{38_000, 28_000, 256} {
+		if got := results[i].Budget.Tokens; got > want || got < max(256, want-100) {
+			t.Fatalf("display %d got %d tokens, want about %d", i+1, got, want)
+		}
+	}
+	q := x.requests()
+	if m.Triage.Compactions != 0 || !strings.Contains(q[1], "start=2") || !strings.Contains(q[2], "line clipped") ||
+		!strings.Contains(q[3], "3: tail") || strings.Contains(q[3], "^@") || !results[1].Reused || !results[2].Reused {
+		t.Fatal("lost pagination or replayed an oversized line")
+	}
+	if !strings.HasPrefix(readProject(t, x.dir, "case/exports/turn-001.out"), raw) {
+		t.Fatal("truncated the saved export")
+	}
+}
+
+func TestTriageRunShareScope(t *testing.T) {
+	record := strings.Repeat("!", 4_000)
+	answer := strings.Repeat("?", 4_000)
+	review := strings.Repeat("+", 4_000)
+	x := newTriageTrial(t, "Survey done.", `@ask:assign|{"question":"Read one record."}`,
+		"@"+readByte(0), answer, `@check:review|{"question":"Check it."}`,
+		`@lookup:read_record|{"file":"turn-001"}`, review, "Done.")
+	x.opts.Brief = ""
+	x.recordOutputs(record)
+	x.draft(8, 1)
+	q := x.requests()
+	if strings.Contains(q[3], record) || !strings.Contains(q[3], "line clipped") ||
+		!strings.Contains(q[4], answer) || !strings.Contains(q[6], record) || !strings.Contains(q[7], review) {
+		t.Fatal("only the worker's run display should be limited")
 	}
 }
 
 func TestTriageResultRoom(t *testing.T) {
-	record := strings.Repeat(strings.Repeat("X", 120)+"\n", 200) + "last record"
+	record := strings.Repeat(strings.Repeat("X", 120)+"\n", 50) + "last record"
 	for _, window := range []int{8192, 65_536} {
 		x := newTriageTrial(t, "@"+readByte(0), "Read the selected output.")
 		x.recordOutputs(record)
 		x.cfg.Model.ContextTokens = window
 		x.cut("tool run", 0)
-		if window == 8192 {
-			x.replies = append(x.replies, "done")
-			x.draft(3, 1)
-		} else {
-			x.draft(2, 1)
-		}
+		x.draft(2, 1)
 		answer := x.requests()[1]
 		limited := window == 8192
-		if strings.Contains(answer, "preview truncated") != limited || strings.Contains(answer, "201: last record") == limited ||
-			strings.Contains(answer, "tool_choice") != limited || estimateTokens(answer) >= window || len(answer) > maxRequestBytes {
+		if strings.Contains(answer, "preview truncated") != limited || strings.Contains(answer, "51: last record") == limited ||
+			strings.Contains(answer, "tool_choice") || estimateTokens(answer) >= window || len(answer) > maxRequestBytes {
 			t.Fatalf("unexpected result size for window %d: %d tokens", window, estimateTokens(answer))
 		}
 		if got := readProject(t, x.dir, "case/exports/turn-001.out"); !strings.Contains(got, "last record") {
