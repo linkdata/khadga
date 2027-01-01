@@ -152,10 +152,11 @@ log show which lookups it omits. The full exchanges remain in the log.
 
 `limits.handoff_percent` takes an integer from 1 to 99. At the default
 50%, a 65,536-token window triggers automatic compaction after a tool
-result brings the estimated next input to 32,768 tokens. Each `run`
-display gets 10% of the estimated tokens remaining before that threshold,
-with a minimum of 256 tokens for the receipt. Larger results stay available
-in the [saved export](development.md#triage-commands-and-exports).
+result brings the estimated next input to 32,768 tokens. A `run` display
+gets up to 10% of the full window (6,553 tokens by default). Near the
+threshold, Khadga shortens the page to fit the remaining space, with a
+256-token minimum for the receipt. Larger results stay available in the
+[saved export](development.md#triage-commands-and-exports).
 Khadga also reserves room for a reply. A separate 16 MiB ceiling protects
 the relay if a serialized request grows too large. For incoming chat,
 Khadga limits each event to 1 MiB and the combined decoded reply to

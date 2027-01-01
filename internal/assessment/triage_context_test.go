@@ -77,26 +77,28 @@ func TestTriageLargeContextRestart(t *testing.T) {
 
 func TestTriageRunShare(t *testing.T) {
 	const read = `{"command":"od -An -v -tx1 -w1 /project/evidence/S1"`
-	x := newTriageTrial(t, "@"+read+`}`, "@more|"+read+`,"start":2}`, "@tail|"+read+`,"match":"tail"}`, "Done.")
+	x := newTriageTrial(t, "@"+read+`}`, "@more|"+read+`,"start":3}`,
+		"@small|"+read+`,"start":3}`, "@tail|"+read+`,"match":"tail"}`, "Done.")
 	x.cfg.Model.ContextTokens = 1_000_000
 	x.cfg.Limits.HandoffPercent = 40
-	x.usage = map[int][2]int{0: {19_500, 500}, 1: {119_500, 500}, 2: {398_000, 500}}
+	x.usage = map[int][2]int{0: {19_500, 500}, 1: {119_500, 500}, 2: {359_500, 500}, 3: {399_244, 500}}
 	// A line count cannot bound the display of escaped binary data.
-	raw := "header\n" + strings.Repeat("^@", 150_000) + "\ntail"
+	raw := "header\n" + strings.Repeat("^@", 150_000) + "\n" + strings.Repeat("!", 70_000) + "\ntail"
 	x.recordOutputs(raw)
 	x.cut("tool run", 0)
 	x.cut("tool run", 0)
-	m := x.draft(4, 1)
+	m := x.draft(5, 1)
 	results := x.state().Receipts
-	// Allow for the receipt and closing instructions. Near handoff the floor wins.
-	for i, want := range []int{38_000, 28_000, 256} {
-		if got := results[i].Budget.Tokens; got > want || got < max(256, want-100) {
-			t.Fatalf("display %d got %d tokens, want about %d", i+1, got, want)
-		}
+	if results[0].Budget.Tokens != 100_000 || results[1].Budget.Tokens != 100_000 {
+		t.Fatal("run display should get a tenth of the full window while it fits")
+	}
+	// With 40,000 tokens left, the receipt and closing instructions also need space.
+	if got := results[2].Budget.Tokens; got < 39_000 || got >= 40_000 || results[3].Budget.Tokens != 256 {
+		t.Fatalf("unexpected budgets near handoff: %d and %d", got, results[3].Budget.Tokens)
 	}
 	q := x.requests()
-	if m.Triage.Compactions != 0 || !strings.Contains(q[1], "start=2") || !strings.Contains(q[2], "line clipped") ||
-		!strings.Contains(q[3], "3: tail") || strings.Contains(q[3], "^@") || !results[1].Reused || !results[2].Reused {
+	if m.Triage.Compactions != 0 || !strings.Contains(q[1], "start=2") || !strings.Contains(q[2], "3: !!!") ||
+		!strings.Contains(q[3], "3: [line clipped") || !strings.Contains(q[4], "4: tail") || strings.Contains(q[4], "^@") {
 		t.Fatal("lost pagination or replayed an oversized line")
 	}
 	if !strings.HasPrefix(readProject(t, x.dir, "case/exports/turn-001.out"), raw) {
@@ -105,9 +107,9 @@ func TestTriageRunShare(t *testing.T) {
 }
 
 func TestTriageRunShareScope(t *testing.T) {
-	record := strings.Repeat("!", 4_000)
-	answer := strings.Repeat("?", 4_000)
-	review := strings.Repeat("+", 4_000)
+	record := strings.Repeat("!", 8_000)
+	answer := strings.Repeat("?", 8_000)
+	review := strings.Repeat("+", 8_000)
 	x := newTriageTrial(t, "Survey done.", `@ask:assign|{"question":"Read one record."}`,
 		"@"+readByte(0), answer, `@check:review|{"question":"Check it."}`,
 		`@lookup:read_record|{"file":"turn-001"}`, review, "Done.")

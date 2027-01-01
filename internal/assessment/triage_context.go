@@ -56,9 +56,10 @@ func (r *triageRun) outputRoom(id, workPrefix string) (outputBudget, error) {
 		}
 	}
 	room := inputLimit(window) - tokens - 1
-	// Only run results carry a work prefix. Leave room for follow-up calls.
+	// Only run results carry a work prefix. Cap each page at a tenth of
+	// the full window or the space left before compaction, whichever is less.
 	if workPrefix != "" {
-		room = min(room, (r.handoffTokens()-tokens)/10)
+		room = min(room, window/10, r.handoffTokens()-tokens)
 	}
 	// Even at the threshold, keep enough space for a receipt.
 	return outputBudget{Bytes: max(512, maxRequestBytes-len(closing)), Tokens: max(256, room)}, nil

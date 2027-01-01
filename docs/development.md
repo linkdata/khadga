@@ -104,9 +104,10 @@ the selected timeout in the receipt. A timeout produces a failed export.
 Check for partial files in `/work` before retrying. Combined stdout and
 stderr are limited to 128 MiB.
 The supervisor captures and hashes the original bytes outside the sandbox.
-Each `run` display gets 10% of the estimated tokens left before
-[compaction](settings.md#triage-context-windows), with a 256-token
-minimum for the receipt. The 16 MiB request ceiling still applies.
+Each `run` display gets up to 10% of the full model window. If less
+space remains before [compaction](settings.md#triage-context-windows),
+Khadga reduces the page to fit, reserving at least 256 tokens for the
+receipt. The 16 MiB request ceiling still applies.
 Khadga saves the display budget for replay. A new page of the same
 export gets a new budget. Continue at the indicated line with `start`,
 filter with `match` or process the export directly in a new command.
