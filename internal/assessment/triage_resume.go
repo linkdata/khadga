@@ -52,10 +52,7 @@ func (r *triageRun) prepareInvestigation(project *os.File, cfg settings.Settings
 		brief = guidancePrompt(files)
 	}
 	r.vt.CacheBytes = cfg.VirusTotal.CacheBytes
-	if opt.VirusTotal {
-		if cfg.VirusTotal.APIKey == "" {
-			return errors.New("-virustotal requires virustotal.api_key in khadga.json. Omit the flag for cache-only lookups")
-		}
+	if !opt.NoVirusTotal {
 		r.vt.Key = cfg.VirusTotal.APIKey
 	}
 	current := triageBindings{

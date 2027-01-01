@@ -19,10 +19,12 @@ func TestVirusTotalConsentAndRecovery(t *testing.T) {
 	const secret = "lookup-key-test"
 	call := `@digest:virustotal|{"sha256":"` + hash("ABC") + `"}`
 	transport := new(lookupTransport)
-	x := newTriageTrial(t)
-	x.opts.VirusTotal = true
+	x := newTriageTrial(t, call, draftABC)
 	x.ops.vt.Transport = transport
-	x.reject("virustotal.api_key")
+	x.draft(2, 0)
+	if transport.calls != 0 || !strings.Contains(x.requests()[1], "No cached report") || !strings.Contains(x.live.String(), "VirusTotal cache only.") {
+		t.Fatal("expected keyless cache-only startup")
+	}
 
 	for _, role := range []string{"call virustotal", "tool virustotal", "compaction"} {
 		t.Run(role, func(t *testing.T) {
@@ -30,10 +32,10 @@ func TestVirusTotalConsentAndRecovery(t *testing.T) {
 			x.ops.vt.Transport = transport
 			x.cfg.VirusTotal.APIKey = secret
 			x.closeAfter(1)
-			// An interrupted online intent requires a fresh opt-in before execution.
-			x.opts.VirusTotal = role == "call virustotal"
+			// The opt-out on resume also covers a pending online lookup.
+			x.opts.NoVirusTotal = role != "call virustotal"
 			x.cut(role, 0)
-			x.opts.VirusTotal = false
+			x.opts.NoVirusTotal = true
 			x.draft(4, 1)
 			requests := x.requests()
 			if transport.calls != 0 || strings.Contains(requests[0], "sends the digest") != (role == "call virustotal") || !strings.Contains(requests[1], "VirusTotal cache only") || !strings.Contains(requests[2], "Cache only.") {
@@ -46,14 +48,27 @@ func TestVirusTotalConsentAndRecovery(t *testing.T) {
 		})
 	}
 
+	// The opt-out lasts one invocation. A pending query uses the new mode.
+	y := newTriageTrial(t, strings.Replace(call, hash("ABC"), hash("DEF"), 1), draftABC)
+	y.ops.vt.Transport = new(lookupTransport)
+	y.cfg.VirusTotal.APIKey = secret
+	y.opts.NoVirusTotal = true
+	y.cut("call virustotal", 0)
+	y.opts.NoVirusTotal = false
+	y.draft(2, 0)
+	if !strings.Contains(y.requests()[0], "Cache only.") || !strings.Contains(y.requests()[1], "VirusTotal online:") {
+		t.Fatal("resume did not restore the configured default")
+	}
+
 	// When a completed online lookup is interrupted before the next request,
 	// replay the saved result and serve another query from the keyless cache.
 	x = newTriageTrial(t, call, strings.Replace(call, "@digest:", "@again:", 1), draftABC)
 	x.ops.vt.Transport = transport
 	x.cfg.VirusTotal.APIKey = secret
-	x.opts.VirusTotal = true
 	x.cut("tool virustotal", 0)
-	x.opts.VirusTotal = false
+	if !strings.Contains(x.live.String(), "VirusTotal online lookups enabled") {
+		t.Fatal("expected online startup with a configured key")
+	}
 	x.cfg.VirusTotal.APIKey = ""
 	x.draft(3, 0)
 	if transport.calls != 1 || !strings.Contains(x.requests()[1], "VirusTotal online:") || !strings.Contains(x.requests()[2], "VirusTotal cache (may be stale)") || strings.Contains(readProject(t, x.dir, ".khadga/run.json"), secret) {

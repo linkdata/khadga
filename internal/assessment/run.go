@@ -60,7 +60,7 @@ type Options struct {
 	LoadSettings func() (settings.Settings, string, error)
 	FullReport   bool
 	Triage       bool
-	VirusTotal   bool // Permit online hash queries for this invocation only.
+	NoVirusTotal bool // Restrict hash lookups to the local cache for this invocation.
 	Brief        string
 	Exports      []string
 	Gateway      bool

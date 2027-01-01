@@ -33,6 +33,8 @@ func TestHelp(t *testing.T) {
 		{[]string{"-h"}, "evidence/"},
 		{[]string{"-h"}, "virustotal.api_key"},
 		{[]string{"-h"}, "only the local cache"},
+		{[]string{"-h"}, "-no-virustotal"},
+		{[]string{"-h"}, "Repeat the flag on resume"},
 		{[]string{"-h"}, "override sandbox.kit"},
 		{[]string{"-h"}, "Startup lists the tools"},
 		{[]string{"--help"}, "khadga [-brief FILE] [-kit DIR]"},
@@ -187,7 +189,7 @@ func TestProjectOptions(t *testing.T) {
 	for _, args := range [][]string{
 		{"-chat"}, {"-resume", "."}, {"-report"}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
 		{"-triage", "-gateway", "-chat"}, {"-gateway"}, {"-brief="}, {"-kit="},
-		{"practice", "-virustotal"}, {"assess", "-virustotal"},
+		{"-virustotal"}, {"practice", "-no-virustotal"}, {"assess", "-no-virustotal"},
 		{"practice", "-brief", "questions.md"}, {"practice", "-kit", "/tools"}, {"practice", "-chat"},
 		{"assess", "-report", "-kit", "/tools"},
 		{"assess", "-resume", ".", "-review-collection", "-gateway", "-chat"},
@@ -196,7 +198,7 @@ func TestProjectOptions(t *testing.T) {
 			t.Fatalf("accepted project arguments %v: %v", args, err)
 		}
 	}
-	if err := assess([]string{"-kit", "relative"}); err == nil || !strings.Contains(err.Error(), "-kit requires") {
+	if err := assess([]string{"-no-virustotal", "-kit", "relative"}); err == nil || !strings.Contains(err.Error(), "-kit requires") {
 		t.Fatalf("expected kit path error: %v", err)
 	}
 	if err := assess(nil); err == nil || !strings.Contains(err.Error(), "~/.config/khadga/khadga.json") || !strings.Contains(err.Error(), "check-settings") {

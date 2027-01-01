@@ -14,6 +14,9 @@ Run `khadga check-settings` to validate the private file.
 
 **Starting an investigation allows the configured model and reviewer to
 receive data from any evidence file.** Use only approved servers.
+A configured [VirusTotal key](docs/settings.md#virustotal-lookups) also
+allows SHA-256 queries by default. To keep them local, pass
+`-no-virustotal` on every start or resume.
 
 ## Start or resume
 

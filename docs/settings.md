@@ -74,11 +74,16 @@ has its own fixed correction limit.
 
 ### VirusTotal lookups
 
-The analyst can look up one file SHA-256 at a time. By default Khadga
-checks the local cache only. This works without an API key.
+The analyst can look up one file SHA-256 at a time. **Configuring a key
+enables online queries by default** for new and resumed investigations.
+Without a key, Khadga only checks the local cache.
 
-To permit online queries, add a top-level object to `khadga.json` and
-replace the placeholder with your private key.
+Use `khadga -no-virustotal` for cache-only access even with a key.
+Repeat the flag on each resume. The current invocation's setting also
+applies to a pending lookup. Startup shows the effective mode.
+
+Only configure a key when authorized to disclose hashes. Add a top-level
+`virustotal` object to `khadga.json` with your private key.
 
 ```json
 "virustotal": {
@@ -87,9 +92,8 @@ replace the placeholder with your private key.
 }
 ```
 
-Run `khadga -virustotal` only when authorized to disclose hashes. The
-flag is required again on resume. A miss, an expired negative entry or an explicit
-`refresh: true` lets the supervisor request a [file report](https://docs.virustotal.com/reference/file-info)
+When online, a cache miss, expired negative entry or explicit `refresh: true`
+lets the supervisor request a [file report](https://docs.virustotal.com/reference/file-info)
 by hash over HTTPS. No file is uploaded. The sandbox stays offline.
 Check the [API terms and quotas](https://docs.virustotal.com/reference/public-vs-premium-api)
 before use. The key stays out of the model conversation and project.

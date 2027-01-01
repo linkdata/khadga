@@ -187,10 +187,12 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		if err := r.prepareInvestigation(project, cfg, opt); err != nil {
 			return err
 		}
-		if opt.VirusTotal {
-			if err := r.status("VirusTotal online lookups enabled. Requested SHA-256 hashes may be sent to VirusTotal."); err != nil {
-				return err
-			}
+		lookupMode := "VirusTotal cache only. No hashes will be sent to VirusTotal."
+		if r.vt.Key != "" {
+			lookupMode = "VirusTotal online lookups enabled. Requested SHA-256 hashes may be sent to VirusTotal. Use -no-virustotal for cache only."
+		}
+		if err := r.status(lookupMode); err != nil {
+			return err
 		}
 		if err := r.checkTools(ctx, opt.Resume); err != nil {
 			return err

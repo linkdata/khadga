@@ -15,7 +15,7 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const projectUsage = `usage: khadga [-brief FILE] [-kit DIR] [-virustotal]`
+const projectUsage = `usage: khadga [-brief FILE] [-kit DIR] [-no-virustotal]`
 
 const projectGuide = `Start or resume an investigation using the configured Chat Completions model.
 Use a private project folder for one machine. Put its disk images, memory
@@ -27,7 +27,7 @@ the draft location. For another investigation, use a new project folder.
 
   khadga                       Survey the evidence and investigate
   khadga -brief questions.md   Start with questions from the project folder
-  khadga -virustotal           Allow online SHA-256 lookups with virustotal.api_key
+  khadga -no-virustotal        Use only the local VirusTotal cache for this invocation
   khadga check-settings        Validate ~/.config/khadga/khadga.json
   khadga synthetic             Test the sandbox offline
   khadga practice              Check text exports or generated images offline
@@ -40,8 +40,9 @@ the project. Omit it for system tools only. Startup lists the tools and
 shows how many passed sandbox checks before hashing evidence. Resume
 with the same kit and contents.
 
-VirusTotal uses only the local cache unless you pass -virustotal on this
-invocation. Online lookups disclose hashes to VirusTotal. No files are uploaded.
+With virustotal.api_key configured, the analyst can send SHA-256 hashes to
+VirusTotal by default. No files are uploaded. Without a key, or with
+-no-virustotal, lookups use only the local cache. Repeat the flag on resume.
 
 Running khadga allows case data to reach the configured models. Keep stdout
 private. Follow case/progress.md and review the draft in case/triage.md.
@@ -65,14 +66,14 @@ To resume, use the printed directory and repeat the original model flags.`
 func assess(args []string) error {
 	flags := flag.NewFlagSet("khadga", flag.ContinueOnError)
 	var guest, resume, kit, brief string
-	var keep, report, gateway, chat, virusTotal bool
+	var keep, report, gateway, chat, noVirusTotal bool
 	var exports []string
 	scratch := len(args) > 0 && args[0] == "assess"
 	practice := len(args) > 0 && args[0] == "practice"
 	usage, guide := projectUsage, projectGuide
 	if !scratch && !practice {
 		gateway, chat = true, true
-		flags.BoolVar(&virusTotal, "virustotal", false, "allow the analyst to send SHA-256 hashes to VirusTotal")
+		flags.BoolVar(&noVirusTotal, "no-virustotal", false, "disable online VirusTotal queries for this invocation")
 		flags.StringVar(&brief, "brief", "", "focus on questions in a project-root .md or .txt `FILE`")
 		flags.StringVar(&kit, "kit", "", "override sandbox.kit with trusted tools from `DIR` (absolute path)")
 	} else {
@@ -137,7 +138,7 @@ func assess(args []string) error {
 	cfg := settings.Defaults()
 	if !scratch && !practice {
 		opt.Triage, opt.Brief, opt.LoadSettings = true, brief, loadSettings
-		opt.VirusTotal = virusTotal
+		opt.NoVirusTotal = noVirusTotal
 	} else if gateway {
 		cfg, opt.Token, err = loadSettings()
 		if err != nil {
