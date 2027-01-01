@@ -70,24 +70,25 @@ func (c Client) Lookup(ctx context.Context, q Query) (string, error) {
 		return "", errors.New("VirusTotal cache only. Refresh requires online access. No verdict")
 	}
 	// A broken cache isn't a miss. Check it before disclosure, even on refresh.
-	data, err := c.cache(ctx, q.SHA256, nil)
+	var expired bool
+	data, err := c.cache(ctx, q.SHA256, nil, func(data []byte) (bool, error) {
+		var r report
+		if json.Unmarshal(data, &r, json.RejectUnknownMembers(true)) != nil || r.SHA256 != q.SHA256 || r.Retrieved.IsZero() {
+			return false, errors.New("invalid cached VirusTotal report")
+		}
+		expired = r.expired(time.Now())
+		return !expired && !q.Refresh, nil
+	})
 	if err != nil {
 		return "", err
 	}
 	if len(data) > 0 {
-		var r report
-		if len(data) > 4096 || json.Unmarshal(data, &r, json.RejectUnknownMembers(true)) != nil || r.SHA256 != q.SHA256 || r.Retrieved.IsZero() {
-			return "", errors.New("invalid cached VirusTotal report")
-		}
-		if r.expired(time.Now()) {
-			if c.Key == "" {
-				return "VirusTotal cache only. Negative result expired. No verdict.", nil
-			}
-		} else if !q.Refresh {
-			return "VirusTotal cache (may be stale): " + string(data), nil
-		}
+		return "VirusTotal cache (may be stale): " + string(data), nil
 	}
 	if c.Key == "" {
+		if expired {
+			return "VirusTotal cache only. Negative result expired. No verdict.", nil
+		}
 		return "VirusTotal cache only. No cached report. No verdict.", nil
 	}
 	r, err := c.fetch(ctx, q.SHA256)
@@ -98,7 +99,7 @@ func (c Client) Lookup(ctx context.Context, q Query) (string, error) {
 	if err != nil {
 		return "", errors.New("invalid VirusTotal report")
 	}
-	if _, err = c.cache(ctx, q.SHA256, data); err != nil {
+	if _, err = c.cache(ctx, q.SHA256, data, nil); err != nil {
 		return "VirusTotal online (cache write failed): " + string(data), nil
 	}
 	return "VirusTotal online: " + string(data), nil

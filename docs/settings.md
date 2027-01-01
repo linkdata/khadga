@@ -99,23 +99,27 @@ Check the [API terms and quotas](https://docs.virustotal.com/reference/public-vs
 before use. The key stays out of the model conversation and project.
 
 The private cache in `~/.cache/khadga/virustotal/` is shared
-across this user's projects. Protect it as case data. Hits promote entries.
+across this user's projects. Protect it as case data. Only usable hits
+and successful writes count as recent use.
 A confirmed “not found” expires **24 hours after retrieval**. Reading it
 does not extend its lifetime. After expiry, cache-only mode returns no
 verdict. The next authorized online lookup checks again. Expired entries
 may remain on disk until replaced or evicted. Reports for known files,
 including those with zero detections, last until refreshed or evicted.
 
-A failed request never creates or renews an entry. A cache read error
-stops even an explicit refresh before any external request.
+A failed request never creates or renews an entry. Khadga checks the
+requested group's checksum before treating a missing hash as a cache
+miss. A read error or a 15-second wait for the cache lock stops even
+an explicit refresh before any external request.
 
 The default byte limit is 1 GB (1,000,000,000 bytes). Both settings are
 optional. Set `cache_bytes` to at least 32,768. The limit covers combined
-file lengths, including record headers. Khadga groups entries by the first
-byte of the digest and evicts the least recently used entry across all
-groups. One group can hold up to 64 MiB. A full 1 GB cache averages
-about 4 MB per group. Filesystem overhead and temporary space for an
-atomic replacement are extra.
+file lengths, including headers and checksums. Khadga groups entries
+by the first byte of the digest. A group that would exceed 64 MiB evicts
+its own least recently used entries first. Khadga then enforces the total
+limit across all 256 groups in least recently used order. A full 1 GB
+cache averages about 4 MB per group. Filesystem overhead and temporary
+space for an atomic replacement are extra.
 
 ### Forensic tool kit
 

@@ -17,6 +17,15 @@ type roundTrip func(*http.Request) (*http.Response, error)
 
 func (f roundTrip) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
 
+func bucketBytes(t *testing.T, hash string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(os.Getenv("HOME"), ".cache", "khadga", "virustotal", hash[:2]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
 func TestParse(t *testing.T) {
 	h := strings.Repeat("AB", 32)
 	for _, raw := range []string{`{}`, `{"sha256":"file.exe"}`, fmt.Sprintf(`{"sha256":"%s"}`, strings.Repeat("g", 64)), fmt.Sprintf(`{"sha256":"%s","refresh":"true"}`, h), fmt.Sprintf(`{"sha256":"%s","url":"other"}`, h)} {
@@ -79,7 +88,11 @@ func TestLookup(t *testing.T) {
 		{301, key}, {401, key}, {429, key}, {503, key}, {404, "{}"}, {200, "{"}, {200, strings.Replace(ok, hash, strings.Repeat("a", 64), 1)}, {200, ok + strings.Repeat(" ", 4<<20)},
 	} {
 		code, body = bad.status, bad.data
+		before := bucketBytes(t, hash)
 		check(true, true, n+1)
+		if !bytes.Equal(before, bucketBytes(t, hash)) {
+			t.Fatal("failed refresh promoted the cached report")
+		}
 		check(false, false, n, "cache", "sample.a")
 	}
 	code, body = 404, `{"error":{"code":"NotFoundError"}}`
@@ -115,14 +128,18 @@ func TestNegativeExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.cache(t.Context(), h, data); err != nil {
+		if _, err := c.cache(t.Context(), h, data, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
 	store()
 	q := Query{SHA256: h}
+	before := bucketBytes(t, h)
 	if got, err := c.Lookup(t.Context(), q); err != nil || calls != 0 || !strings.Contains(got, "expired") || strings.Contains(got, "found") {
 		t.Fatalf("expired offline: %s %v", got, err)
+	}
+	if !bytes.Equal(before, bucketBytes(t, h)) {
+		t.Fatal("promoted an expired negative")
 	}
 	c.Key = "fixture"
 	for _, prefix := range []string{"VirusTotal online", "VirusTotal cache"} {
@@ -150,7 +167,7 @@ func TestPrivateLRU(t *testing.T) {
 		if write {
 			data = bytes.Repeat([]byte("x"), 3400)
 		}
-		got, err := c.cache(t.Context(), fmt.Sprintf("%064x", i), data)
+		got, err := c.cache(t.Context(), fmt.Sprintf("%064x", i), data, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -173,7 +190,7 @@ func TestPrivateLRU(t *testing.T) {
 	if err := os.Chmod(path, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.cache(t.Context(), strings.Repeat("a", 64), nil); err == nil {
+	if _, err := c.cache(t.Context(), strings.Repeat("a", 64), nil, nil); err == nil {
 		t.Fatal("public cache accepted")
 	}
 }
@@ -185,7 +202,7 @@ func TestRejectCacheSymlink(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := Client{CacheBytes: 32768}
-	if _, err := c.cache(t.Context(), strings.Repeat("a", 64), []byte("record")); err == nil {
+	if _, err := c.cache(t.Context(), strings.Repeat("a", 64), []byte("record"), nil); err == nil {
 		t.Fatal("followed symlink")
 	}
 }
