@@ -2,25 +2,16 @@
 package virustotal
 
 import (
-	"bytes"
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 )
-
-//go:embed cache.py
-var cacheScript string
 
 type Client struct {
 	CacheBytes int64
@@ -111,24 +102,6 @@ func (c Client) Lookup(ctx context.Context, q Query) (string, error) {
 		return "VirusTotal online (cache write failed): " + string(data), nil
 	}
 	return "VirusTotal online: " + string(data), nil
-}
-
-func (c Client) cache(ctx context.Context, hash string, report []byte) ([]byte, error) {
-	home, err := os.UserHomeDir()
-	if err != nil || !filepath.IsAbs(home) {
-		return nil, errors.New("VirusTotal cache requires an absolute HOME")
-	}
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-S", "-B", "-c", cacheScript, home, strconv.FormatInt(c.CacheBytes, 10))
-	cmd.Dir = "/"
-	cmd.Env = []string{}
-	cmd.Stdin = io.MultiReader(strings.NewReader(hash+"\n"), bytes.NewReader(report))
-	data, err := cmd.Output()
-	if err != nil {
-		return nil, errors.New("VirusTotal cache unavailable. Check private cache permissions and /usr/bin/python3 with sqlite3")
-	}
-	return data, nil
 }
 
 func (c Client) fetch(ctx context.Context, hash string) (report, error) {

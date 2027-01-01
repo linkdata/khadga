@@ -12,7 +12,7 @@ runs item `S.1` using a scratch project and a local stub model. By default
 it reads no host settings. It uses no case data or credentials.
 
 Use [Go 1.27.3](go-sbom.md) to build and test offline. Cache tests use
-`/usr/bin/python3` with `sqlite3` and simulated API responses. To run the CLI
+temporary directories and simulated API responses. To run the CLI
 or the full integration suite, use an unprivileged account with working user
 namespaces and `/usr/bin/bwrap`. See [Linux sandbox requirements](#linux-sandbox).
 Run from the repository root.

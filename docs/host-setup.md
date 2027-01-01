@@ -65,10 +65,8 @@ run `khadga practice` in a separate project with generated records.
 
 ## 3. Add forensic tools for triage
 
-For [VirusTotal hash lookups](settings.md#virustotal-lookups) and the
-offline cache tests, verify the host Python SQLite module with
-`/usr/bin/python3 -I -S -c 'import sqlite3; print(sqlite3.sqlite_version)'`.
-The model needs no network access or API key in its tool kit.
+[VirusTotal hash lookups](settings.md#virustotal-lookups) require no extra
+software. The sandbox needs no network access or API key in its tool kit.
 
 Choose the groups you need. These packages add commands for the worker's
 shell. Khadga advertises a [subset](../internal/assessment/triage_command.go)

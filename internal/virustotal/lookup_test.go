@@ -143,12 +143,12 @@ func TestPrivateLRU(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	c := Client{CacheBytes: 32768}
-	path := filepath.Join(home, ".cache", "khadga", "virustotal.sqlite3")
+	path := filepath.Join(home, ".cache", "khadga", "virustotal", "00")
 	lookup := func(i int, write bool) bool {
 		t.Helper()
 		var data []byte
 		if write {
-			data = bytes.Repeat([]byte("x"), 3000)
+			data = bytes.Repeat([]byte("x"), 3400)
 		}
 		got, err := c.cache(t.Context(), fmt.Sprintf("%064x", i), data)
 		if err != nil {

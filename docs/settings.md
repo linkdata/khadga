@@ -98,7 +98,7 @@ by hash over HTTPS. No file is uploaded. The sandbox stays offline.
 Check the [API terms and quotas](https://docs.virustotal.com/reference/public-vs-premium-api)
 before use. The key stays out of the model conversation and project.
 
-The private SQLite cache at `~/.cache/khadga/virustotal.sqlite3` is shared
+The private cache in `~/.cache/khadga/virustotal/` is shared
 across this user's projects. Protect it as case data. Hits promote entries.
 A confirmed “not found” expires **24 hours after retrieval**. Reading it
 does not extend its lifetime. After expiry, cache-only mode returns no
@@ -107,10 +107,15 @@ may remain on disk until replaced or evicted. Reports for known files,
 including those with zero detections, last until refreshed or evicted.
 
 A failed request never creates or renews an entry. A cache read error
-stops even an explicit refresh before any external request. The database defaults
-to 1 GB (1,000,000,000 bytes), rounded down to whole pages with a minimum
-setting of 32,768 bytes. SQLite can use extra space during a transaction.
-Both settings are optional.
+stops even an explicit refresh before any external request.
+
+The default byte limit is 1 GB (1,000,000,000 bytes). Both settings are
+optional. Set `cache_bytes` to at least 32,768. The limit covers combined
+file lengths, including record headers. Khadga groups entries by the first
+byte of the digest and evicts the least recently used entry across all
+groups. One group can hold up to 64 MiB. A full 1 GB cache averages
+about 4 MB per group. Filesystem overhead and temporary space for an
+atomic replacement are extra.
 
 ### Forensic tool kit
 
