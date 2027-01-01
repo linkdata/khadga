@@ -31,6 +31,7 @@ type task struct {
 	ApprovedReport string           `json:"approved_report,omitempty"`
 	TrafficBlocked bool             `json:"traffic_blocked,omitempty"`
 	ProjectMode    bool             `json:"project_mode,omitzero"`
+	Triage         bool             `json:"triage,omitzero"`
 	Activity       sandbox.Activity `json:"activity"`
 	Probe          bool             `json:"probe,omitzero"`
 	Model          *modelTask       `json:"model,omitempty"`
@@ -119,7 +120,7 @@ func Worker(ctx context.Context) error {
 		inspectInputs := inspect
 		if t.ProjectMode {
 			inspectInputs = func(project string) (Inventory, error) {
-				return projectInventory(project, os.Stdout)
+				return projectInventory(project, os.Stdout, t.Triage)
 			}
 		} else if t.Probe {
 			inspectInputs = inspectProbe

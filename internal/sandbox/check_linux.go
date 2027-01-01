@@ -23,9 +23,17 @@ func ImageSelfTest(probe bool) error {
 		}
 		return nil
 	}
-	var stat syscall.Statfs_t
-	if syscall.Statfs(ImagePath, &stat) != nil || stat.Flags&1 == 0 {
-		return errors.New("expected read-only analysis input")
+	entries, err := os.ReadDir(Evidence)
+	if err != nil || len(entries) == 0 {
+		return errors.New("missing analysis inputs")
+	}
+	for i := range entries {
+		path := fmt.Sprintf("%s/S%d", Evidence, i+1)
+		info, err := os.Lstat(path)
+		var stat syscall.Statfs_t
+		if err != nil || !info.Mode().IsRegular() || syscall.Statfs(path, &stat) != nil || stat.Flags&1 == 0 {
+			return fmt.Errorf("expected read-only analysis input %s", path)
+		}
 	}
 	return nil
 }

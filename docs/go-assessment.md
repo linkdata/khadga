@@ -9,7 +9,7 @@ For an offline test, use
 
 ## Project folders
 
-Put one verified raw disk or memory image in `evidence/`. Run `khadga`
+Put verified evidence copies for one machine in `evidence/`. Run `khadga`
 in its parent folder. [Reopen or resume](#reopen-or-resume) in the same
 folder. Only one supervisor can use the project at a time. No run ID or
 resume flag is needed.
@@ -33,10 +33,21 @@ and must fit in 8 MiB of JSON. Preserve evidence provenance separately.
 
 ### Blind disk and memory triage
 
-Use a fresh private project with **one raw disk or memory image**. Verify
-the working copy against its source. The model chooses what to read and
-can write Bash and Python scripts. The configured Chat Completions server
-must be permitted to receive data from **anywhere in the image**.
+Use one project per machine. Include one or more nonempty files, such as
+disk images, memory captures from different times and a symbol archive.
+Verify each working copy against its source. Leave unrelated files and
+examiner notes outside `evidence/`.
+
+The worker sees `/project/evidence/S1`, `/project/evidence/S2` and so on.
+Use `case/inventory.json` to look up original paths. Numbers follow the
+directory walk in filename order. Verify capture times independently.
+For a blind test, use neutral names on the working copies. A tool that relies
+on a filename extension or a companion filename may need an explicit
+format or a working link under `/work`.
+
+The model chooses what to read and can write Bash and Python scripts.
+The configured Chat Completions server
+must be permitted to receive data from **any evidence file**.
 
 Check the [private settings](settings.md) and run from the project root.
 
@@ -51,8 +62,8 @@ Khadga checks system tools and any kit configured in
 project. See [host setup](host-setup.md) for installation and sandbox checks.
 
 Blind triage starts with a [target survey](../skills/dfir-investigation/steps/targets.md).
-The model gets the anonymous image path, available tools, command limits
-and a short checklist. It maps the capture, asks a critic to check the
+The model gets the neutral source paths, available tools, command limits
+and a short checklist. It maps each input, asks a critic to check the
 list and leaves one next check in `/work/progress.md`. A text reply
 hands the files to a fresh [investigation session](../skills/dfir-investigation/SKILL.md).
 The lead chooses one small checklist question at a time. Look for
@@ -76,14 +87,14 @@ Name the question, allowed sources and any time range. For example,
 existing session? Give the record locations and any uncertainty.”
 The skill asks for a direct answer to a focused question. Check the
 commands in `.khadga/chat.jsonl` to see which sources the model used.
-The brief guides the investigator and leaves the whole image readable.
+The brief guides the investigator and leaves all evidence files readable.
 Use one nonempty UTF-8 file of up to 8 KiB in the project root. Give its
 visible filename ending in `.md` or `.txt`, without a directory or link.
 Khadga includes its name, digest and contents in the investigator's prompt
 and private chat, including after compaction. The critic sees only what
 the investigator submits and the saved records it opens. The file itself
 is never mounted. Keep the same brief and option on resume. To follow up
-on a blind result, start a separate project with a verified image copy.
+on a blind result, start a separate project with verified evidence copies.
 
 **Follow the investigation in `case/progress.md`.** The investigator
 keeps a [source checklist and question table](../skills/dfir-investigation/steps/questions.md)
@@ -113,7 +124,7 @@ such as `turn-001:3` means line 3 in `case/exports/turn-001.out`.
 Check the underlying records and the scope of any negative searches.
 
 Each command gets a fresh Linux sandbox with read-only access to the
-image, committed exports in `/project/case/exports/` and saved critiques
+evidence files, committed exports in `/project/case/exports/` and saved critiques
 in `/project/case/reviews/`. The sandbox provides a
 `/project/case/exports.tsv` index with filenames, command status and byte counts.
 There is no model connection or procfs.
@@ -122,7 +133,7 @@ The analyst passes a shell script directly to `run`, for example
 `{"command":"wc -l progress.md"}`. Khadga starts Linux Bash with
 `pipefail` in `/work`. Files there persist across calls, sessions
 and reboots. For example, the analyst can run
-`mmls /project/evidence/image.raw > list` and later `grep -i sector list`.
+`mmls /project/evidence/S1 > list` and later `grep -i sector list`.
 The worker's home and `/tmp` reset for each command.
 
 Protect `.khadga/work/` as sensitive case data. Tools can leave symbolic
@@ -131,7 +142,7 @@ submitted for review as regular files. Hard links, special files,
 inaccessible directories or changes to the private directory's permissions
 can block the next mount.
 Treat working files as untrusted. Never execute recovered programs or
-scripts. Verify leads against the image and cite original records.
+scripts. Verify leads against the evidence and cite original records.
 
 Monitor free space on the project volume and under `/var/tmp`. There are
 no CPU, memory or disk quotas. An abrupt shutdown can leave private
@@ -199,7 +210,7 @@ before filtering with `match`. For example,
 the submitted file as it was when the review began. The critic cannot
 open other working files by name. Khadga checks the entire export's digest
 even for a one-line lookup. The critic has no shell, write access or
-direct access to the image.
+direct access to evidence files.
 
 When a summary groups rows or leaves out material fields, look for a
 pointer to the detailed records on the corresponding `Keep —` line.
@@ -290,11 +301,11 @@ investigation.
 **Completed investigation.** Run `khadga` in the project folder. It
 verifies the saved checkpoint, draft, inventory, exports, reviews and
 chat, then shows the draft location. This needs no settings, brief or
-model connection. It does not recheck the source image or current tools.
+model connection. It does not recheck evidence files or current tools.
 A stopped investigation stays stopped and shows the reason.
 
 **Interrupted investigation.** Repeat the original command in the
-original project. Keep the image, brief, skills, settings and tools
+original project. Keep the evidence, brief, skills, settings and tools
 unchanged. You may rotate `model.token`. If tools change, Khadga reports
 the old and new counts and lists added or missing commands. Even with
 the same names, a changed kit path or file fingerprint prevents resume.
@@ -307,7 +318,7 @@ a saved receipt, preserve it for inspection. Repeating the command
 could duplicate a write in `/work`.
 
 **To investigate again**, preserve the original project and start in a
-new folder with a verified image copy in `evidence/`. Do the same for
+new folder with verified evidence copies in `evidence/`. Do the same for
 changed skills or a new checkpoint format.
 
 ## Offline practice
@@ -334,7 +345,7 @@ the original lines. The stub scripts a passing review.
 For ordinary images, mixed binary and text evidence, empty files and
 oversized inputs, practice stops at `INVENTORIED`. Khadga explains why
 and makes no model requests. Start a separate investigation with
-`khadga` for one raw image.
+`khadga` for disk or memory investigations.
 
 ### Generated image runbook
 
@@ -608,10 +619,10 @@ without mounting evidence. It prints the number available out of the
 number tested and lists available and missing commands. The model receives
 the available list. Bash can also run other installed commands.
 
-Khadga then reads the image in a read-only sandbox to compute its SHA-256
-digest before the first model request. During a long read, stdout shows
+Khadga then computes each file’s SHA-256 digest in a read-only sandbox
+before the first model request. During a long read, stdout shows
 the MiB hashed, total MiB and percentage for the current file about every
-five seconds as data arrives. Khadga rechecks the image and tools before
+five seconds as data arrives. Khadga rechecks all inputs and tools before
 saving a draft. Startup messages stay out of the model conversation and
 `chat.jsonl`.
 

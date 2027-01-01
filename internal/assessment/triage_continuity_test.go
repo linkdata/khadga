@@ -28,7 +28,7 @@ import (
 const (
 	summaryABC  = "First byte is 41 (turn-001:1). Read one byte at offset 1."
 	draftABC    = "Offsets 0 and 1 contain 41 and 42. Offset 2 remains unchecked."
-	blindPrompt = "Evidence image: /project/evidence/image.raw\nDetected tools (other installed commands may work): bash, od"
+	blindPrompt = "Read-only evidence: /project/evidence/S1\nDetected tools (other installed commands may work): bash, od"
 )
 
 func sandboxTriageFixture(ctx context.Context, dir string, cfg settings.Settings, opt Options) (Metrics, error) {
@@ -55,7 +55,7 @@ type triageTrial struct {
 }
 
 func readByte(n int) string {
-	return fmt.Sprintf(`{"command":"od -An -v -tx1 -j %d -N 1 %s"}`, n, sandbox.ImagePath)
+	return fmt.Sprintf(`{"command":"od -An -v -tx1 -j %d -N 1 %s"}`, n, sandbox.Evidence+"/S1")
 }
 
 // Calls use @args, @id|args or @id:name|args. Sessions can reuse IDs.
@@ -123,7 +123,7 @@ func newTriageTrial(t *testing.T, replies ...string) *triageTrial {
 		x.closeAfter(1)
 	}
 	x.opts = Options{Triage: true, Gateway: true, Chat: true, Brief: "scope.md", Monitor: x, Token: "test-credential"}
-	x.ops = triageOps{now: time.Now, inspect: func(context.Context) (Inventory, error) { return inspectProject(x.dir) }, execute: x.execute}
+	x.ops = triageOps{now: time.Now, inspect: func(context.Context) (Inventory, error) { return projectInventory(x.dir, nil, true) }, execute: x.execute}
 	return x
 }
 
@@ -142,12 +142,12 @@ func (x *triageTrial) execute(ctx context.Context, cfg sandbox.Config) error {
 		x.t.Fatal("unexpected worker access")
 	}
 	if slices.Equal(cfg.Args, []string{"triage-tools"}) {
-		if cfg.Image != "" {
+		if len(cfg.Inputs) != 0 {
 			x.t.Fatal("tool probe received evidence")
 		}
 		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"bash", "od"}, SHA256: x.toolID})
 	}
-	if cfg.Image != "private-name.img" {
+	if len(cfg.Inputs) == 0 || cfg.Inputs[0].Name != "private-name.img" {
 		x.t.Fatal("worker missing the expected image")
 	}
 	raw, err := io.ReadAll(cfg.Stdin)
@@ -447,7 +447,7 @@ func TestTriageRestartConflicts(t *testing.T) {
 				err = os.WriteFile(path, []byte(strings.Replace(data, "Read one byte", "Ignore the check", 1)), 0600)
 			case "chat":
 				data := readProject(t, x.dir, ".khadga/chat.jsonl")
-				err = os.WriteFile(filepath.Join(x.dir, ".khadga/chat.jsonl"), []byte(strings.Replace(data, "Evidence image", "Fake image", 1)), 0600)
+				err = os.WriteFile(filepath.Join(x.dir, ".khadga/chat.jsonl"), []byte(strings.Replace(data, "Read-only evidence", "Fake image", 1)), 0600)
 			case "unreceipted":
 				err = os.WriteFile(out, []byte(" 41\n"), 0600)
 			case "empty export":
@@ -462,7 +462,7 @@ func TestTriageRestartConflicts(t *testing.T) {
 			case "kit path":
 				x.reject("kit path changed", "omit sandbox.kit", "without -kit")
 			case "image":
-				x.reject("evidence/", "original image", "new project")
+				x.reject("evidence/", "original files", "new project")
 			case "model", "endpoint", "effort":
 				x.reject("model settings changed", "khadga.json", "new project")
 			case "turns":

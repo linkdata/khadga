@@ -67,12 +67,12 @@ func (m *hashMeter) Write(b []byte) (int, error) {
 }
 
 func inspectProject(project string) (Inventory, error) {
-	return projectInventory(project, nil)
+	return projectInventory(project, nil, false)
 }
 
 // Walk only the pinned read-only evidence tree. Larger files are hashed
 // as streams. Never present a partial text selection as full coverage.
-func projectInventory(project string, progress io.Writer) (Inventory, error) {
+func projectInventory(project string, progress io.Writer, triage bool) (Inventory, error) {
 	root := filepath.Join(project, "evidence")
 	var inv Inventory
 	remaining := int64(maxExportBytes)
@@ -109,9 +109,12 @@ func projectInventory(project string, progress io.Writer) (Inventory, error) {
 		}
 		i := len(inv.Files)
 		entry := evidenceFile{ID: fmt.Sprintf("S%d", i+1), Name: name, Bytes: info.Size()}
+		if triage && entry.Bytes == 0 {
+			return fmt.Errorf("empty evidence file %s. Check the files in evidence/", entry.ID)
+		}
 		// Only the generated fixture family opts in to image analysis.
 		// ReadAt leaves the stream at zero for the independent inventory hash.
-		if i < maxImages && entry.Bytes == diskBytes {
+		if !triage && i < maxImages && entry.Bytes == diskBytes {
 			data := make([]byte, diskBytes)
 			if _, err := f.ReadAt(data, 0); err != nil {
 				return err
@@ -121,7 +124,7 @@ func projectInventory(project string, progress io.Writer) (Inventory, error) {
 				inv.Images = append(inv.Images, imageInput{Digest: hash(string(data)), Valid: valid, Files: files})
 			}
 		}
-		if i < maxExports && entry.Bytes > 0 && entry.Bytes <= remaining {
+		if !triage && i < maxExports && entry.Bytes > 0 && entry.Bytes <= remaining {
 			data, err := io.ReadAll(io.LimitReader(f, entry.Bytes+1))
 			if err != nil || int64(len(data)) != entry.Bytes {
 				return errors.Join(err, errors.New("evidence changed during inventory"))
@@ -130,7 +133,7 @@ func projectInventory(project string, progress io.Writer) (Inventory, error) {
 			inv.Exports[i] = export{Text: string(data), SHA256: entry.SHA256}
 			remaining -= entry.Bytes
 		} else {
-			if inv.InventoryOnly == "" {
+			if !triage && inv.InventoryOnly == "" {
 				switch {
 				case i >= maxExports:
 					inv.InventoryOnly = fmt.Sprintf("more than %d files", maxExports)
@@ -154,8 +157,12 @@ func projectInventory(project string, progress io.Writer) (Inventory, error) {
 			entry.SHA256 = fmt.Sprintf("%x", dig.Sum(nil))
 		}
 		after, err := f.Stat()
-		if err != nil || info.Size() != after.Size() || info.ModTime() != after.ModTime() {
+		input := sandbox.Identify(name, info)
+		if err != nil || input != sandbox.Identify(name, after) {
 			return errors.Join(err, errors.New("evidence changed during inventory"))
+		}
+		if triage {
+			inv.Inputs = append(inv.Inputs, input)
 		}
 		inv.Files = append(inv.Files, entry)
 		return nil
@@ -165,6 +172,9 @@ func projectInventory(project string, progress io.Writer) (Inventory, error) {
 	}
 	if len(inv.Files) == 0 {
 		return Inventory{}, errors.New("evidence directory contains no files")
+	}
+	if triage {
+		return inv, nil
 	}
 	if _, err := inv.inventoryJSON(); err != nil {
 		return Inventory{}, err

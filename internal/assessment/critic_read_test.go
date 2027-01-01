@@ -22,7 +22,7 @@ func savedRecords(t *testing.T, data ...string) *triageRun {
 		if err := os.WriteFile(filepath.Join(dir.Name(), x.ID+".out"), []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		q := triageRequest{triageCommand: triageCommand{"cat /project/evidence/image.raw"}, Match: "^shown"}
+		q := triageRequest{triageCommand: triageCommand{"cat /project/evidence/S1"}, Match: "^shown"}
 		r.Receipts = append(r.Receipts, triageReceipt{Request: q, Export: x})
 	}
 	return r

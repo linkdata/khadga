@@ -16,7 +16,7 @@ func TestToolProbeMountsNoProjectFiles(t *testing.T) {
 	if err != nil || len(files) != 0 || !slices.Equal(args, []string{"--dir", Project + "/case"}) {
 		t.Fatalf("unexpected probe mounts: %v, %d files, %v", args, len(files), err)
 	}
-	cfg.Image = "disk"
+	cfg.Inputs = []Input{{Name: "disk"}}
 	if _, _, err := cfg.mounts(); err == nil {
 		t.Fatal("accepted evidence for a tool probe")
 	}
@@ -160,24 +160,63 @@ func TestProjectModeBindings(t *testing.T) {
 	rejectPlan(t, cfg)
 }
 
+func testInput(t *testing.T, root, name string) Input {
+	t.Helper()
+	info, err := os.Lstat(filepath.Join(root, "evidence", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Identify(name, info)
+}
+
 func TestIsolatedImageMount(t *testing.T) {
 	root := mountFixture(t)
 	if err := os.WriteFile(filepath.Join(root, "evidence", "examiner.img"), []byte("example"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := Config{Project: root, ProjectMode: true, Activity: Validate, Image: "examiner.img"}
+	cfg := Config{Project: root, ProjectMode: true, Activity: Validate, Args: []string{"triage-worker"}, Inputs: []Input{testInput(t, root, "examiner.img")}}
 	args, files, err := cfg.mounts()
 	for _, f := range files {
 		defer f.Close()
 	}
-	if err != nil || len(files) != 1 || !slices.Equal(args, []string{"--dir", Project + "/case", "--ro-bind-fd", "3", ImagePath}) {
+	if err != nil || len(files) != 1 || !slices.Equal(args, []string{"--dir", Project + "/case", "--ro-bind-fd", "3", Evidence + "/S1"}) {
 		t.Fatalf("image alias: %v, %v", args, err)
 	}
 	for _, invalid := range []string{"../case/log.md", ".", "/project/case/log.md", "a/../examiner.img"} {
 		bad := cfg
-		bad.Image = invalid
+		bad.Inputs = append(slices.Clone(cfg.Inputs), Input{Name: invalid})
 		rejectPlan(t, bad)
 	}
+	duplicate := cfg
+	duplicate.Inputs = append(slices.Clone(cfg.Inputs), cfg.Inputs[0])
+	rejectPlan(t, duplicate)
+	path := filepath.Join(root, "evidence", "second")
+	if err := os.WriteFile(path, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Inputs = append(cfg.Inputs, testInput(t, root, "second"))
+	if err := os.Rename(path, path+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replaced"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	rejectPlan(t, cfg)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("examiner.img", path); err != nil {
+		t.Fatal(err)
+	}
+	rejectPlan(t, cfg)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(path+".saved", path); err != nil {
+		t.Fatal(err)
+	}
+	rejectPlan(t, cfg)
+	cfg.Inputs = cfg.Inputs[:1]
 	cfg.Activity = Review
 	rejectPlan(t, cfg)
 }
@@ -198,12 +237,12 @@ func TestImageWork(t *testing.T) {
 	defer work.Close()
 	cfg := Config{Project: root, ProjectMode: true, Activity: Validate, Work: work, Args: []string{"triage-worker"}}
 	rejectPlan(t, cfg)
-	cfg.Image = "disk"
+	cfg.Inputs = []Input{testInput(t, root, "disk")}
 	args, files, err := cfg.mounts()
 	for _, f := range files {
 		f.Close()
 	}
-	want := []string{"--dir", Project + "/case", "--ro-bind-fd", "3", ImagePath, "--bind-fd", "4", "/work"}
+	want := []string{"--dir", Project + "/case", "--ro-bind-fd", "3", Evidence + "/S1", "--bind-fd", "4", "/work"}
 	if err != nil || len(files) != 2 || !slices.Equal(args, want) {
 		t.Fatalf("work mounts: %v, %v", args, err)
 	}
@@ -253,7 +292,7 @@ func TestImageRecords(t *testing.T) {
 	cfg := Config{Project: root, ProjectMode: true, Activity: Validate, Args: []string{"triage-worker"},
 		Exports: pin("case/exports"), Reviews: pin("case/reviews")}
 	rejectPlan(t, cfg)
-	cfg.Image = "disk"
+	cfg.Inputs = []Input{testInput(t, root, "disk")}
 	discovery := cfg
 	discovery.Args = []string{"triage-tools"}
 	rejectPlan(t, discovery)
@@ -266,7 +305,7 @@ func TestImageRecords(t *testing.T) {
 	for _, f := range files {
 		f.Close()
 	}
-	want := []string{"--dir", Project + "/case", "--ro-bind-fd", "3", ImagePath,
+	want := []string{"--dir", Project + "/case", "--ro-bind-fd", "3", Evidence + "/S1",
 		"--ro-bind-fd", "4", Project + "/case/exports", "--ro-bind-fd", "5", Project + "/case/reviews"}
 	if err != nil || len(files) != 3 || !slices.Equal(args, want) {
 		t.Fatalf("unexpected record mounts: %v, %v", args, err)

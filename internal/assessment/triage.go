@@ -22,7 +22,7 @@ func availableTools(ctx context.Context, cfg sandbox.Config, execute func(contex
 	defer cancel()
 	var out, diag bytes.Buffer
 	cfg.Args = []string{"triage-tools"}
-	cfg.Image = ""
+	cfg.Inputs = nil
 	cfg.Stdout, cfg.Stderr = &out, &diag
 	var tools triageDiscovery
 	if err := execute(ctx, cfg); err != nil {

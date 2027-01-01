@@ -1,8 +1,8 @@
 ## Standing questions for a blind or open-ended examination
 
 You are the **lead investigator**. Your job is to choose questions,
-verify answers and connect findings. **Delegate every image read
-with `assign`. Never inspect the image yourself.** Use `run` for your
+verify answers and connect findings. **Delegate every evidence read
+with `assign`. Never inspect inputs yourself.** Use `run` for your
 notes, guides, returned records and report.
 
 **During collection, ONE uncertainty per assignment.** Sources and Questions below track
@@ -29,7 +29,7 @@ Otherwise start with this single clock check. Adapt the source to
 the survey in `/work/progress.md`.
 
 ```json
-{"question":"In the primary system log on /project/evidence/image.raw, does time go backwards in record order? Read /skills/dfir-investigation/references/correlate.md. Stop at the first bracketing pair, the end of the stream or a specific blocker."}
+{"question":"In the primary system log on /project/evidence/S1, does time go backwards in record order? Read /skills/dfir-investigation/references/correlate.md. Stop at the first bracketing pair, the end of the stream or a specific blocker."}
 ```
 
 1. Ask `review` to test the first sequence. Read
@@ -52,6 +52,7 @@ the survey in `/work/progress.md`.
 
 - [ ] Does source record order agree with the timestamps? Check both sides of any reversal.
 - [ ] Establish time basis, restarts and gaps
+- [ ] Account for each input. Compare overlapping captures and explain differences or gaps.
 - [ ] Account, session and privilege history
 - [ ] Execution traces and automatic starts
 - [ ] File changes, deleted items and earlier names

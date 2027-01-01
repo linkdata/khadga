@@ -10,7 +10,7 @@ import (
 	"github.com/linkdata/khadga/internal/settings"
 )
 
-const freshProject = "To investigate again, create a new project folder, put a verified image copy in its evidence/ directory and run khadga there."
+const freshProject = "To investigate again, create a new project folder, put verified evidence copies in its evidence/ directory and run khadga there."
 
 func stoppedInvestigation(reason error) error {
 	return fmt.Errorf("investigation stopped and cannot resume: %w\nReview case/progress.md and .khadga/chat.jsonl. %s", reason, freshProject)
@@ -35,7 +35,7 @@ func (r *triageRun) prepareInvestigation(project *os.File, cfg settings.Settings
 		return err
 	}
 	if err := checkEvidenceDir(project); err != nil {
-		return fmt.Errorf("%w. Place the original disk or memory image in evidence/", err)
+		return fmt.Errorf("%w. Place the original files in evidence/", err)
 	}
 	if err := r.prepareChecklist(); err != nil {
 		return err

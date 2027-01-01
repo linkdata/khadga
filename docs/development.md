@@ -29,10 +29,10 @@ go build -buildvcs=false -trimpath -o "$out/khadga" ./cmd/khadga
 
 ## Triage tools
 
-For [one raw disk or memory image](go-assessment.md#blind-disk-and-memory-triage),
+For [disk images, memory captures and supporting files](go-assessment.md#blind-disk-and-memory-triage),
 Khadga probes [known commands](../internal/assessment/triage_command.go)
 in the analysis sandbox without mounting evidence or project files.
-Before hashing the image, it prints how many commands passed out of all
+Before hashing evidence, it prints how many commands passed out of all
 those checked and gives the model the list of available commands. A successful
 probe does not guarantee support for a filesystem or plugin. Bash is
 required. The model can use any installed utility on the sandbox's
@@ -78,7 +78,8 @@ Khadga returns a tool error for oversized commands so the model can
 split a write across calls.
 Each call starts in `/work`, the only writable
 directory that persists across calls. Use absolute paths to read the
-image at `/project/evidence/image.raw`, committed outputs in
+files at `/project/evidence/S1`, `/project/evidence/S2` and so on,
+committed outputs in
 `/project/case/exports/` and critiques in `/project/case/reviews/`.
 The worker's read-only `/project/case/exports.tsv` lists each output's
 status and size. The private checkpoint retains each export's SHA-256
@@ -96,7 +97,7 @@ lines and are never passed to Bash.
 
 Tool discovery has 15 minutes. Each `run` defaults to 15 minutes.
 The optional `timeout` takes 1 to 14,400 whole seconds for that call.
-For example, `{"command":"mmls /project/evidence/image.raw","timeout":60}`
+For example, `{"command":"mmls /project/evidence/S1","timeout":60}`
 allows one minute for the entire Bash script. The supervisor records
 the selected timeout in the receipt. A timeout produces a failed export.
 Check for partial files in `/work` before retrying. Combined stdout and
@@ -118,7 +119,7 @@ observation. Reprinting an export or a note cannot verify the claim.
 
 ### Investigation skill
 
-Blind triage opens with the anonymous image path, available programs,
+Blind triage opens with the neutral source paths, available programs,
 the [target survey](../skills/dfir-investigation/steps/targets.md) and its
 checklist. The analyst gets `run` and `review`. A text reply commits a
 `handoff` event and ends the survey. Khadga records the assignment in
@@ -444,7 +445,11 @@ decision. A worker cannot mark an item complete.
 
 Project mode never mounts the project root. Each blind triage command
 gets a fresh offline worker without procfs or a model relay. A seccomp filter
-blocks mount enumeration that could reveal original paths. The image,
+blocks mount enumeration that could reveal original paths. Each command
+binds the inventoried files individually under their source IDs. Before
+dispatch the supervisor matches each pinned file’s device, inode, size
+and change time to the metadata recorded during hashing. Only the paths,
+sizes, IDs and hashes go into `case/inventory.json`. The inputs,
 committed exports and saved review files are read-only. The worker mounts
 `.khadga/work/` at `/work` for read and write access across calls,
 sessions and reboots. Protect these files as sensitive and untrusted.

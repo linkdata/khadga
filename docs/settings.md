@@ -86,7 +86,7 @@ to override the setting for that invocation. Resume with the same kit
 path and contents.
 `khadga check-settings` validates the path syntax. At startup Khadga
 shows how many known tools passed the sandbox checks and lists available
-and missing commands before hashing the image.
+and missing commands before hashing evidence.
 
 ### Triage context windows
 

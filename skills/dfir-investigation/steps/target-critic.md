@@ -9,6 +9,7 @@ Skip duplicate notes and tool help. For instance,
 For a failed probe, state what remains unknown. A failed command
 or missing listing cannot prove absence.
 
+Check every listed file is accounted for, including supporting material.
 Stay within capture type, volumes, filesystem roots and immediate profile
 names. For memory, check only the capture and probable operating system.
 Flag missing targets visible in the listings, candidates reported as

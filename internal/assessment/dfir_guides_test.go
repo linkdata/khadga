@@ -73,7 +73,7 @@ done`
 		`@guide|{"command":"cat /skills/dfir-investigation/references/windows.md"}`,
 		readGuides("verify", "dfir-investigation", files...),
 		readGuides("report", "findings-report", "SKILL.md", "report-template.md"),
-		`@image|{"command":"od -An -tx1 -N 2 /project/evidence/image.raw"}`,
+		`@image|{"command":"od -An -tx1 -N 2 /project/evidence/S1"}`,
 		"Offsets 0 and 1 contain 41 and 42.")
 	// This fixture reads every guide in one session, including unrelated topics.
 	x.cfg.Model.ContextTokens = 262_144
@@ -121,7 +121,7 @@ done`
 
 func TestDFIRMixedGuideRead(t *testing.T) {
 	for _, dir := range []string{"dfir-investigation", "findings-report"} {
-		q := triageRequest{triageCommand: triageCommand{"cat /skills/" + dir + "/SKILL.md /project/evidence/image.raw"}}
+		q := triageRequest{triageCommand: triageCommand{"cat /skills/" + dir + "/SKILL.md /project/evidence/S1"}}
 		if !q.readsGuide() {
 			t.Fatalf("mixed command lost guide provenance for %s", dir)
 		}

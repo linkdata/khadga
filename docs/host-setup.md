@@ -200,8 +200,8 @@ to avoid adding Python cache files.
 ## 5. Configure the model and tools
 
 Use [private settings](settings.md) in `~/.config/khadga/khadga.json`.
-Choose a gateway and models authorized to receive any data from the
-image. Store a bearer credential in `model.token`, or set `model.auth` to
+Choose a gateway and models authorized to receive data from any
+evidence file. Store a bearer credential in `model.token`, or set `model.auth` to
 `none` for a keyless server. Protect the file with mode `0600`.
 
 If you prepared a kit above, run `realpath "$kit"` and copy the resulting

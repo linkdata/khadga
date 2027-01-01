@@ -44,10 +44,11 @@ PY`
 	}
 	var out, diag bytes.Buffer
 	cfg := sandbox.Config{
-		Project: projectWith(t, map[string]string{"evidence/test.img": string(diskImage())}), Image: "test.img",
+		Project:  projectWith(t, map[string]string{"evidence/test.img": string(diskImage())}),
 		Activity: sandbox.Validate, ProjectMode: true, Kit: kit, Binary: binary,
 		Args: []string{"triage-worker"}, Stdin: bytes.NewReader(raw), Stdout: &out, Stderr: &diag,
 	}
+	cfg.Inputs = testInputs(t, cfg.Project)
 	if err := sandbox.Run(t.Context(), cfg); err != nil || out.String() != "verified files_struct\n" {
 		t.Fatalf("offline kernel build: %v\n%s%s", err, &out, &diag)
 	}

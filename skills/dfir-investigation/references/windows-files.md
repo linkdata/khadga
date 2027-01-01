@@ -22,7 +22,7 @@ For a known MFT entry at capture, put the image before the range.
 Replace both Ns with the segment number.
 
 ```sh
-target-query -j -f mft.records --compact /project/evidence/image.raw --start N --end N
+target-query -j -f mft.records --compact /project/evidence/S1 --start N --end N
 ```
 
 Check the volume first. Several NTFS volumes can return the same

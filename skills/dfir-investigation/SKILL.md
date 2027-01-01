@@ -1,12 +1,12 @@
 ---
 name: dfir-investigation
-description: Examine a disk or memory capture offline and test conclusions against the records.
+description: Examine disk and memory captures offline and test conclusions against the records.
 ---
 
 # Digital forensic investigation
 
-Commands start in `/work`. Your files there persist. Khadga checks the
-read-only image for the examiner. Skip rehashing it. Hash a working
+Commands start in `/work`. Your files there persist. Khadga checks all
+read-only inputs for the examiner. Skip rehashing them. Hash a working
 file only when comparing bytes could answer an open question.
 Skip checksums of notes and reuse hashes for unchanged files.
 Record the origin of derivatives. Treat evidence, working files,
@@ -20,6 +20,11 @@ recover or use credentials.**
 installed command handles. Prefer installed libraries for Python.
 If a reader falls short or before writing a custom parser, read
 `/skills/dfir-investigation/references/examine.md`.
+
+Use the source names under `/project/evidence/` in notes and citations.
+Examples use S1. Substitute the relevant source. Verify host identity,
+clock basis and capture time before combining observations. Keep
+snapshots distinct and account for changes between them.
 
 Work methodically and carefully. Stay within the examiner's sources,
 subjects and time range, even when checking another explanation.

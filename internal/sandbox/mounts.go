@@ -14,9 +14,22 @@ import (
 )
 
 const Project = "/project"
-const ImagePath = Project + "/evidence/image.raw"
+const Evidence = Project + "/evidence"
 const workPath = ".khadga/work"
 const kitPython = "/opt/python/bin/python3"
+
+// Input ties a command's pinned file to the file hashed during this run.
+type Input struct {
+	Name     string
+	Dev, Ino uint64
+	Size     int64
+	Changed  syscall.Timespec
+}
+
+func Identify(name string, info os.FileInfo) Input {
+	st := info.Sys().(*syscall.Stat_t)
+	return Input{name, uint64(st.Dev), uint64(st.Ino), info.Size(), st.Ctim}
+}
 
 type Activity string
 
@@ -107,20 +120,27 @@ func (cfg Config) mounts() (args []string, files []*os.File, err error) {
 		}
 		args = append(args, "--dir", Project+"/case")
 	}
+	worker := len(cfg.Args) == 1 && cfg.Args[0] == "triage-worker"
 	if cfg.toolProbe() {
-		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || cfg.Image != "" {
+		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || len(cfg.Inputs) != 0 {
 			return nil, nil, fmt.Errorf("invalid forensic tool probe")
 		}
 		plan = nil // Probe the analysis environment without any project files.
-	} else if cfg.Image != "" {
-		if !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || !fs.ValidPath(cfg.Image) || cfg.Image == "." {
-			return nil, nil, fmt.Errorf("invalid isolated image mount")
+	} else if worker || len(cfg.Inputs) != 0 {
+		if !worker || !cfg.ProjectMode || cfg.Activity != Validate || cfg.Socket != "" || len(cfg.Inputs) == 0 {
+			return nil, nil, fmt.Errorf("invalid isolated evidence mounts")
 		}
-		plan[0] = binding{path: "evidence/" + cfg.Image, readOnly: true}
+		plan = nil
+		for _, input := range cfg.Inputs {
+			if !fs.ValidPath(input.Name) || input.Name == "." {
+				return nil, nil, fmt.Errorf("invalid evidence path")
+			}
+			plan = append(plan, binding{path: "evidence/" + input.Name, readOnly: true})
+		}
 	}
 	if cfg.Work != nil || cfg.Exports != nil || cfg.Reviews != nil || cfg.ExportIndex != nil {
-		if cfg.Image == "" || len(cfg.Args) != 1 || cfg.Args[0] != "triage-worker" {
-			return nil, nil, fmt.Errorf("working files require an isolated image command")
+		if !worker {
+			return nil, nil, fmt.Errorf("working files require an isolated evidence command")
 		}
 		for _, b := range []binding{
 			{path: workPath, dir: true, pin: cfg.Work},
@@ -176,8 +196,13 @@ func (cfg Config) mounts() (args []string, files []*os.File, err error) {
 			flag = "--ro-bind-fd"
 		}
 		dest := filepath.Join(Project, b.path)
-		if i == 0 && cfg.Image != "" {
-			dest = ImagePath
+		if i < len(cfg.Inputs) {
+			input := cfg.Inputs[i]
+			info, err := f.Stat()
+			if err != nil || Identify(input.Name, info) != input {
+				return nil, nil, fmt.Errorf("evidence S%d changed since inventory. Check the original files before resuming", i+1)
+			}
+			dest = fmt.Sprintf("%s/S%d", Evidence, i+1)
 		}
 		if b.pin != nil {
 			info, err := b.pin.Stat()

@@ -213,7 +213,7 @@ func TestSandboxDFIRReviewFiles(t *testing.T) {
 	x := newTriageTrial(t,
 		command("original", `mkdir notes
 echo 'early guess' > notes/first.md
-od -An -tx1 -N1 /project/evidence/image.raw`),
+od -An -tx1 -N1 /project/evidence/S1`),
 		`@ask:review|{"question":"What is missing?","file":"/work/notes/first.md"}`, "Check the offset.",
 		command("edit", `cd /project/case/reviews
 grep -q 'early guess' 1.request.md

@@ -1,11 +1,145 @@
 package assessment
 
 import (
+	"context"
+	"encoding/json/v2"
 	"fmt"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/linkdata/khadga/internal/sandbox"
 )
+
+func TestChangedInputBeforeDispatch(t *testing.T) {
+	for _, change := range []string{"rewrite", "hard link"} {
+		t.Run(change, func(t *testing.T) {
+			x := newTriageTrial(t, "@"+readByte(0), draftABC)
+			second := filepath.Join(x.dir, "evidence", "secret-name")
+			if err := os.WriteFile(second, []byte("xyz"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			x.ops.execute = func(ctx context.Context, cfg sandbox.Config) error {
+				if len(cfg.Inputs) == 0 {
+					return x.execute(ctx, cfg)
+				}
+				if change == "hard link" {
+					if err := os.Link(second, second+".link"); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(second, []byte("zyx"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return sandbox.Run(ctx, cfg)
+			}
+			_, err := x.run()
+			if err == nil || len(x.requests()) != 1 || strings.Contains(readProject(t, x.dir, ".khadga/chat.jsonl"), "secret-name") {
+				t.Fatalf("changed file reached the model: %v", err)
+			}
+			if change == "rewrite" && !strings.Contains(err.Error(), "S2 changed") {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestSandboxMultipleInputs(t *testing.T) {
+	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
+		t.Skip("requires Linux namespaces")
+	}
+	const check = `set -eu
+cd /project/evidence
+[[ $(ls -A) == $'S1\nS2\nS3\nS4' && ! -e /project/case/inventory.json ]]
+for path in *; do
+    if { : >> "$path"; } 2>/dev/null; then exit 1; fi
+done
+sha256sum *`
+	x := newTriageTrial(t, "Survey complete.", fmt.Sprintf(`@read|{"command":%q}`, check), "Compared all four files.")
+	x.opts.Brief = ""
+	x.dir = projectWith(t, map[string]string{
+		"evidence/private-a": "abc", "evidence/private-b/a": "defg",
+		"evidence/private-b/b": "hijkl", "evidence/private-c": "mnopqr",
+	})
+	x.interrupt = "call run"
+	run := func() (Metrics, error) { return sandboxTriageFixture(t.Context(), x.dir, x.cfg, x.opts) }
+	if _, err := run(); err == nil || x.interrupt != "" {
+		t.Fatal("expected interruption before dispatch")
+	}
+	m, err := run()
+	if err != nil || m.Outcome != "TRIAGE_DRAFT" || m.DiskBytes != 18 || m.Triage.Executions != 1 {
+		t.Fatalf("resume: %v, %s", err, x.live.String())
+	}
+	want := []evidenceFile{
+		{"S1", "private-a", 3, hash("abc")}, {"S2", "private-b/a", 4, hash("defg")},
+		{"S3", "private-b/b", 5, hash("hijkl")}, {"S4", "private-c", 6, hash("mnopqr")},
+	}
+	var files []evidenceFile
+	if err := json.Unmarshal([]byte(readProject(t, x.dir, "case/inventory.json")), &files); err != nil || !slices.Equal(files, want) {
+		t.Fatalf("unexpected inventory %v, %v", files, err)
+	}
+	var sums string
+	for _, file := range want {
+		sums += file.SHA256 + "  " + file.ID + "\n"
+	}
+	if got := readProject(t, x.dir, "case/exports/turn-001.out"); got != sums {
+		t.Fatalf("worker read %q", got)
+	}
+	for _, req := range x.requests() {
+		if !strings.Contains(req, "/project/evidence/S1 through /project/evidence/S4") || strings.Contains(req, "private-") {
+			t.Fatal("source missing or host name exposed")
+		}
+	}
+}
+
+func TestTriageChangedInputs(t *testing.T) {
+	for _, change := range []string{"rewrite", "rename", "remove", "add", "empty", "before submission"} {
+		t.Run(change, func(t *testing.T) {
+			x := newTriageTrial(t, "@"+readByte(0), draftABC)
+			second := filepath.Join(x.dir, "evidence", "second")
+			if err := os.WriteFile(second, []byte("xyz"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if change == "before submission" {
+				inspect := x.ops.inspect
+				x.ops.inspect = func(ctx context.Context) (Inventory, error) {
+					if len(x.requests()) > 0 {
+						if err := os.WriteFile(second, []byte("zyx"), 0600); err != nil {
+							t.Fatal(err)
+						}
+					}
+					return inspect(ctx)
+				}
+				if _, err := x.run(); err == nil || !strings.Contains(err.Error(), "case/inventory.json") || len(x.requests()) != 2 {
+					t.Fatalf("missing final evidence check: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(x.dir, "case", "triage.md")); !os.IsNotExist(err) {
+					t.Fatal("draft published despite changed input")
+				}
+				return
+			}
+			x.cut("call run", 0)
+			var err error
+			switch change {
+			case "rewrite":
+				err = os.WriteFile(second, []byte("zyx"), 0600)
+			case "rename":
+				err = os.Rename(second, second+".renamed")
+			case "remove":
+				err = os.Remove(second)
+			case "add":
+				err = os.WriteFile(filepath.Join(x.dir, "evidence", "first"), []byte("xyz"), 0600)
+			case "empty":
+				err = os.Truncate(second, 0)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			x.reject("evidence/")
+		})
+	}
+}
 
 func TestSandboxRunMonitor(t *testing.T) {
 	if os.Getenv("KHADGA_SANDBOX_TEST") != "1" {
@@ -66,7 +200,7 @@ grep -q 'turn-002.out.*success' /project/case/exports.tsv
 if { : > /project/case/reviews/overwrite; } 2>/dev/null; then exit 1; fi
 if { : > /project/case/exports/overwrite; } 2>/dev/null; then exit 1; fi
 [[ ! -e /project/.khadga && ! -e /project/note.txt && ! -e /tmp/worker-scratch ]]
-for path in "$src" /project/evidence/image.raw /project/case/exports/turn-001.out /project/case/exports.tsv; do
+for path in "$src" /project/evidence/S1 /project/case/exports/turn-001.out /project/case/exports.tsv; do
     [[ -r "$path" ]]
     if { : >> "$path"; } 2>/dev/null; then exit 1; fi
 done
@@ -74,7 +208,7 @@ tr A-Z a-z < "$src" | head -n 1`
 	const draft = "The exported bytes ABC become abc in lowercase."
 	x := newTriageTrial(t,
 		`@fail|{"command":"echo diagnostic >&2; exit 7"}`,
-		fmt.Sprintf(`@read|{"command":%q}`, "python3 - /project/evidence/image.raw <<'PY'\n"+python+"\nPY"),
+		fmt.Sprintf(`@read|{"command":%q}`, "python3 - /project/evidence/S1 <<'PY'\n"+python+"\nPY"),
 		"Earlier read failed. Convert the exported line to lowercase.",
 		fmt.Sprintf(`@convert|{"command":%q}`, pipeline),
 		draft)
@@ -123,7 +257,7 @@ for dir in /tmp "$HOME"; do
     [[ ! -e "$dir/transient" ]]
     : > "$dir/transient"
 done
-cat /project/evidence/image.raw >> letters
+cat /project/evidence/S1 >> letters
 if [[ ! -L alias ]]; then ln -s letters alias; fi
 cat alias
 echo`

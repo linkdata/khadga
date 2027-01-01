@@ -275,7 +275,7 @@ func TestTriageOutputSandbox(t *testing.T) {
 	if err := os.Mkdir(ev, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(ev, "image.raw"), []byte("ABC"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(ev, "capture.bin"), []byte("ABC"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	exportDir := filepath.Join(project, "case/exports")
@@ -297,9 +297,10 @@ func TestTriageOutputSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := sandbox.Config{
-		Binary: binary, Project: project, Exports: exports, Image: "image.raw", Activity: sandbox.Validate, ProjectMode: true,
-		Args: []string{"triage-worker"}, Stdin: strings.NewReader(`{"command":"od -An -tx1 /project/evidence/image.raw"}`),
+		Binary: binary, Project: project, Exports: exports, Activity: sandbox.Validate, ProjectMode: true,
+		Args: []string{"triage-worker"}, Stdin: strings.NewReader(`{"command":"od -An -tx1 /project/evidence/S1"}`),
 	}
+	cfg.Inputs = testInputs(t, cfg.Project)
 	x, err := captureTriage(t.Context(), cfg, dir, "turn-001", limits.Command, sandbox.Run)
 	if err != nil || x.Failure != "" {
 		t.Fatalf("capture %+v: %v", x, err)

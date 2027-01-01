@@ -14,6 +14,15 @@ import (
 	"github.com/linkdata/khadga/internal/sandbox"
 )
 
+func testInputs(t *testing.T, project string) []sandbox.Input {
+	t.Helper()
+	inv, err := projectInventory(project, nil, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv.Inputs
+}
+
 func TestTriageRequiresBash(t *testing.T) {
 	probe := func(_ context.Context, cfg sandbox.Config) error {
 		return json.MarshalWrite(cfg.Stdout, triageDiscovery{Programs: []string{"od"}, SHA256: hash("od")})
@@ -38,12 +47,12 @@ func TestTriageCommandValidation(t *testing.T) {
 			t.Fatalf("accepted %.80q", raw)
 		}
 	}
-	c, err := decodeTriageCommand([]byte(`{"command":"target-query -f '* ; b' /project/evidence/image.raw"}`))
+	c, err := decodeTriageCommand([]byte(`{"command":"target-query -f '* ; b' /project/evidence/S1"}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := c.command()
-	if !slices.Equal(cmd.Args, []string{"bash", "-o", "pipefail", "-c", "--", "target-query -f '* ; b' /project/evidence/image.raw"}) {
+	if !slices.Equal(cmd.Args, []string{"bash", "-o", "pipefail", "-c", "--", "target-query -f '* ; b' /project/evidence/S1"}) {
 		t.Fatalf("arguments changed: %q", cmd.Args)
 	}
 }
@@ -90,9 +99,10 @@ func TestTriageCommandSandbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg := sandbox.Config{
-		Project: projectWith(t, map[string]string{"evidence/test.img": string(diskImage())}), Image: "test.img",
+		Project:  projectWith(t, map[string]string{"evidence/test.img": string(diskImage())}),
 		Activity: sandbox.Validate, ProjectMode: true, Kit: kit, Binary: binary,
 	}
+	cfg.Inputs = testInputs(t, cfg.Project)
 	got, err := availableTools(t.Context(), cfg, sandbox.Run)
 	if err != nil || len(got.SHA256) != 64 || !slices.Contains(got.Programs, "target-info") || !slices.Contains(got.Programs, "target-query") || !slices.Contains(got.Programs, "mmls") {
 		t.Fatalf("discovery: %+v, %v", got, err)
@@ -100,7 +110,7 @@ func TestTriageCommandSandbox(t *testing.T) {
 	var out, diag bytes.Buffer
 	cfg.Args = []string{"triage-worker"}
 	cfg.Stdout, cfg.Stderr = &out, &diag
-	cfg.Stdin = strings.NewReader(`{"command":"target-info -j /project/evidence/image.raw"}`)
+	cfg.Stdin = strings.NewReader(`{"command":"target-info -j /project/evidence/S1"}`)
 	if err := sandbox.Run(t.Context(), cfg); err != nil || !strings.Contains(out.String(), `"disks"`) {
 		t.Fatalf("target-info: %s %s: %v", &out, &diag, err)
 	}
@@ -124,9 +134,10 @@ func TestTriageMemorySandbox(t *testing.T) {
 	mem := make([]byte, 1<<20)
 	copy(mem[0x1200:], banner)
 	cfg := sandbox.Config{
-		Project: projectWith(t, map[string]string{"evidence/private-name.img": string(mem), "note.txt": "private"}), Image: "private-name.img",
+		Project:  projectWith(t, map[string]string{"evidence/private-name.img": string(mem), "note.txt": "private"}),
 		Activity: sandbox.Validate, ProjectMode: true, Kit: kit, Binary: binary,
 	}
+	cfg.Inputs = testInputs(t, cfg.Project)
 	got, err := availableTools(t.Context(), cfg, sandbox.Run)
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +177,7 @@ with zipfile.ZipFile("test.zip") as archive, sqlite3.connect("test.db") as db:
     db.execute("insert into events values(?)", (archive.read("event").decode("utf-16"),))
     print(db.execute("select name from events").fetchone()[0])
 PY
-vol -q -f /project/evidence/image.raw banners.Banners | awk '/Linux version/ {print}'`
+vol -q -f /project/evidence/S1 banners.Banners | awk '/Linux version/ {print}'`
 	raw, err := json.Marshal(triageCommand{Command: script})
 	if err != nil {
 		t.Fatal(err)

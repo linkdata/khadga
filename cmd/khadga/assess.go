@@ -18,12 +18,14 @@ import (
 const projectUsage = `usage: khadga [-brief FILE] [-kit DIR]`
 
 const projectGuide = `Start or resume an investigation using the configured Chat Completions model.
-Put one raw disk or memory image in evidence/ inside a private project folder.
+Use a private project folder for one machine. Put its disk images, memory
+captures and supporting files in evidence/. Use nonempty regular files.
+Match S1, S2 and later sources to their names and hashes in case/inventory.json.
 Run khadga from that folder. Repeat the same command after an interruption.
 If the investigation is complete, khadga checks the saved files and shows
 the draft location. For another investigation, use a new project folder.
 
-  khadga                       Survey the image and investigate
+  khadga                       Survey the evidence and investigate
   khadga -brief questions.md   Start with questions from the project folder
   khadga check-settings        Validate ~/.config/khadga/khadga.json
   khadga synthetic             Test the sandbox offline
@@ -34,7 +36,7 @@ Set model.token for bearer authentication or model.auth to "none" for keyless
 access. Keep khadga.json private (chmod 600).
 Set sandbox.kit to the absolute path of a trusted forensic tool kit outside
 the project. Omit it for system tools only. Startup lists the tools and
-shows how many passed sandbox checks before hashing the image. Resume
+shows how many passed sandbox checks before hashing evidence. Resume
 with the same kit and contents.
 
 Running khadga allows case data to reach the configured models. Keep stdout

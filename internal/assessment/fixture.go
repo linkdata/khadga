@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/linkdata/khadga/internal/localfile"
+	"github.com/linkdata/khadga/internal/sandbox"
 )
 
 const brief = "Which guest activities do the two disk logs describe? What do the memory byte matches establish?\n"
@@ -24,6 +25,7 @@ type Inventory struct {
 	Origins       []string           `json:"origins,omitempty"`
 	InventoryOnly string             `json:"inventory_only,omitempty"`
 	Files         []evidenceFile     `json:"files,omitempty"`
+	Inputs        []sandbox.Input    `json:"inputs,omitempty"` // Live triage only. Never part of inventory.json.
 	Sources       string             `json:"sources"`
 	Exports       [maxSources]export `json:"exports,omitzero"`
 	DiskSHA256    string             `json:"disk_sha256"`

@@ -20,7 +20,7 @@ import (
 type Config struct {
 	Binary, Project, Socket string
 	Kit                     string   // Trusted forensic tools for project validation only.
-	Image                   string   // Single evidence item shown under a neutral name.
+	Inputs                  []Input  // In inventory order, exposed as S1, S2, ...
 	Guides                  bool     // Mount trusted investigation and reporting instructions.
 	Exports, Reviews        *os.File // Caller-owned read-only views of committed investigation files.
 	ExportIndex             []byte   // Derived from receipts, mounted at /project/case/exports.tsv.
@@ -71,7 +71,7 @@ func Run(ctx context.Context, cfg Config) (runErr error) {
 		"--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
 		"--ro-bind-fd", strconv.Itoa(2 + len(files)), "/khadga",
 	}
-	if cfg.Image != "" || cfg.toolProbe() {
+	if len(cfg.Inputs) != 0 || cfg.toolProbe() {
 		filter, err := mountFilter()
 		if err != nil {
 			return err

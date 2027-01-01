@@ -54,7 +54,7 @@ func TestTriageIndexBudget(t *testing.T) {
 	x.cut("compaction", 0)
 	x.draft(3, 1)
 	req := x.requests()[2]
-	if x.state().Checklist != index || strings.Contains(req, index) || !strings.Contains(req, summaryABC) || !strings.Contains(req, "Evidence image: /project/evidence/image.raw") {
+	if x.state().Checklist != index || strings.Contains(req, index) || !strings.Contains(req, summaryABC) || !strings.Contains(req, "Read-only evidence: /project/evidence/S1") {
 		t.Fatal("index crowded out the task or working note")
 	}
 }

@@ -113,7 +113,7 @@ func (s *run) triage(ctx context.Context, cfg settings.Settings, opt Options, op
 	}
 	if ops.inspect == nil {
 		ops.inspect = func(ctx context.Context) (Inventory, error) {
-			r, err := s.launch(ctx, task{Activity: sandbox.Validate, Probe: true})
+			r, err := s.launch(ctx, task{Activity: sandbox.Validate, Triage: true})
 			if err != nil {
 				return Inventory{}, err
 			}
@@ -296,7 +296,7 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 			if r.Stopped {
 				return stoppedInvestigation(errors.New(r.Triage.Reason))
 			}
-			return r.status("Investigation already complete. Review the saved draft in case/triage.md.\nVerified the saved files. The source image and current tools were not checked.\n%s", freshProject)
+			return r.status("Investigation already complete. Review the saved draft in case/triage.md.\nVerified the saved files. The evidence and current tools were not checked.\n%s", freshProject)
 		}
 		if r.Draft != "" {
 			if err := r.status("Recovering the interrupted draft submission without another model request."); err != nil {
@@ -360,21 +360,21 @@ func (r *triageRun) hashEvidence(ctx context.Context, resume bool) ([]byte, erro
 	}
 	inv, err := r.inspect(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("cannot read evidence/: %w. Check the original image and its permissions", err)
-	}
-	if len(inv.Files) != 1 || inv.Files[0].Bytes == 0 {
-		return nil, errors.New("expected one nonempty disk or memory image in evidence/. Keep each investigation in a separate project")
+		return nil, fmt.Errorf("cannot read evidence/: %w. Check the original files and their permissions", err)
 	}
 	inventory, err := inv.inventoryJSON()
 	if err != nil {
 		return nil, err
 	}
 	if resume && hash(string(inventory)) != r.InventorySHA256 {
-		return nil, fmt.Errorf("evidence/ no longer matches case/inventory.json. Restore the original image with its original name and SHA-256. %s", freshProject)
+		return nil, fmt.Errorf("evidence/ no longer matches case/inventory.json. Restore the original files with their original paths and SHA-256 hashes. %s", freshProject)
 	}
-	r.worker.Image = inv.Files[0].Name
-	r.DiskBytes = int(inv.Files[0].Bytes)
-	return inventory, r.status("Hashed %d bytes.", r.DiskBytes)
+	r.worker.Inputs = inv.Inputs
+	r.DiskBytes = 0
+	for _, file := range inv.Files {
+		r.DiskBytes += int(file.Bytes)
+	}
+	return inventory, r.status("Hashed %d bytes. Evidence files: %d.", r.DiskBytes, len(inv.Files))
 }
 
 func (r *triageRun) checkTools(ctx context.Context, resume bool) error {

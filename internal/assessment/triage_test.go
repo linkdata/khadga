@@ -66,7 +66,7 @@ func TestSandboxBlindTriage(t *testing.T) {
 				if body.Effort != "max" {
 					t.Errorf("reasoning effort = %q, want max", body.Effort)
 				}
-				want := "Evidence image: /project/evidence/image.raw\nDetected tools (other installed commands may work): bash, "
+				want := "Read-only evidence: /project/evidence/S1\nDetected tools (other installed commands may work): bash, "
 				n := requests.Add(1) - 1 // The first request maps targets.
 				if mode == "interrupted" && n == 3 {
 					n = 2 // Resume with the same durable command and tool result.

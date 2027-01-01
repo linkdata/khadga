@@ -20,7 +20,7 @@ show only loaders. Try related names and check the function directly
 with `target-query -f prefetch --help` before declaring a reader absent.
 **Use `-j` for JSON records.** Redirected output can be a binary
 RecordStream. Keep diagnostics separate, for example
-`target-query -j -f evtx /project/evidence/image.raw > events.jsonl 2> events.err`.
+`target-query -j -f evtx /project/evidence/S1 > events.jsonl 2> events.err`.
 Check the exit status and warnings, then inspect field names.
 Piping into `head` can interrupt the reader with exit status 141.
 Select objects whose `_type` is `record`. Display only needed fields
@@ -30,7 +30,7 @@ For Prefetch, use one record per entry. The default repeats runs for
 each linked file.
 
 ```sh
-target-query -j -f prefetch --compact /project/evidence/image.raw > runs.jsonl 2> runs.err
+target-query -j -f prefetch --compact /project/evidence/S1 > runs.jsonl 2> runs.err
 ```
 
 Check the status and diagnostics. Inspect `filename`, `prefetch`, `ts`,
@@ -42,7 +42,7 @@ Inspect the application's time buckets and sent and received bytes.
 An aggregate cannot identify the peer, content or outcome of one operation.
 
 ```sh
-target-query -j -f sru.network_data /project/evidence/image.raw > traffic.jsonl 2> traffic.err
+target-query -j -f sru.network_data /project/evidence/S1 > traffic.jsonl 2> traffic.err
 ```
 
 For Registry keys and values, start with `target-reg`. For cells in an
