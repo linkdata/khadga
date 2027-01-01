@@ -20,6 +20,10 @@ exercise uses `/bin/bash` and `/usr/bin/od` with hex and ASCII output
 versions with the command. The tests also use `/bin/sleep`. These programs are separate
 from the static Go binary and are never downloaded by the build.
 
+The supervisor embeds a [cache helper](../internal/virustotal/cache.py)
+for [VirusTotal lookups](settings.md#virustotal-lookups). It runs with
+the host's isolated `/usr/bin/python3` and its standard `sqlite3` module.
+
 The [optional triage tools](development.md#triage-tools) include
 Bash, Python 3, `file`, `od`, `strings`, Sleuth Kit, Dissect and Volatility 3.
 Linux symbol preparation can also use `dwarf2json`, `vmlinux-to-elf`,

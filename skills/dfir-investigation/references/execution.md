@@ -16,6 +16,10 @@ configuration or request to the last observed effect.
   system changes or process results. For remote activity, look for a
   link between the initiating session and the receiving process.
 
+If reputation matters, compute SHA-256 from the recovered file before
+using `virustotal`. Record the file, digest, lookup source and retrieval
+time. Treat detections as leads. Establish execution from local traces.
+
 Use process identifiers within their lifetimes on the same host.
 Distinguish the caller, execution identity and any human attribution.
 For persistence, check separately whether the trigger and target

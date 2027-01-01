@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
@@ -23,6 +24,28 @@ func writeSettings(t *testing.T, data string) string {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func TestVirusTotalSettings(t *testing.T) {
+	const prefix = `{"model":{"host":"stub.invalid","port":1,"id":"synthetic","token":"fixture"},"virustotal":`
+	for _, bad := range []string{`{"api_key":"bad key"}`, `{"cache_bytes":32767}`, `{"online":true}`} {
+		writeSettings(t, prefix+bad+"}")
+		if _, _, err := Load(); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+	writeSettings(t, prefix+`{"api_key":"lookup-only","cache_bytes":32768}}`)
+	cfg, token, err := Load()
+	if err != nil || token != "fixture" || cfg.VirusTotal != (VirusTotal{APIKey: "lookup-only", CacheBytes: 32768}) {
+		t.Fatalf("wrong lookup configuration: %v", err)
+	}
+	out, err := json.Marshal(cfg.VirusTotal)
+	if err != nil || strings.Contains(string(out), "lookup-only") {
+		t.Fatalf("lookup key in serialized settings: %v", err)
+	}
+	if Defaults().VirusTotal != (VirusTotal{CacheBytes: 1_000_000_000}) {
+		t.Fatal("wrong cache defaults")
+	}
 }
 
 func TestDefaultsAndOverrides(t *testing.T) {

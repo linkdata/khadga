@@ -22,9 +22,11 @@ import (
 	"github.com/linkdata/khadga/internal/responses"
 	"github.com/linkdata/khadga/internal/sandbox"
 	"github.com/linkdata/khadga/internal/settings"
+	"github.com/linkdata/khadga/internal/virustotal"
 )
 
 type triageOps struct {
+	vt      virustotal.Client
 	now     func() time.Time
 	inspect func(context.Context) (Inventory, error)
 	execute func(context.Context, sandbox.Config) error
@@ -184,6 +186,11 @@ func (r *triageRun) start(ctx context.Context, project *os.File, cfg settings.Se
 		}
 		if err := r.prepareInvestigation(project, cfg, opt); err != nil {
 			return err
+		}
+		if opt.VirusTotal {
+			if err := r.status("VirusTotal online lookups enabled. Requested SHA-256 hashes may be sent to VirusTotal."); err != nil {
+				return err
+			}
 		}
 		if err := r.checkTools(ctx, opt.Resume); err != nil {
 			return err

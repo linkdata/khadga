@@ -72,6 +72,42 @@ checks remain. Live triage has no revision count. The
 [generated report exercise](go-assessment.md#full-report-exercise)
 has its own fixed correction limit.
 
+### VirusTotal lookups
+
+The analyst can look up one file SHA-256 at a time. By default Khadga
+checks the local cache only. This works without an API key.
+
+To permit online queries, add a top-level object to `khadga.json` and
+replace the placeholder with your private key.
+
+```json
+"virustotal": {
+  "api_key": "replace-with-your-key",
+  "cache_bytes": 1000000000
+}
+```
+
+Run `khadga -virustotal` only when authorized to disclose hashes. The
+flag is required again on resume. A miss, an expired negative entry or an explicit
+`refresh: true` lets the supervisor request a [file report](https://docs.virustotal.com/reference/file-info)
+by hash over HTTPS. No file is uploaded. The sandbox stays offline.
+Check the [API terms and quotas](https://docs.virustotal.com/reference/public-vs-premium-api)
+before use. The key stays out of the model conversation and project.
+
+The private SQLite cache at `~/.cache/khadga/virustotal.sqlite3` is shared
+across this user's projects. Protect it as case data. Hits promote entries.
+A confirmed “not found” expires **24 hours after retrieval**. Reading it
+does not extend its lifetime. After expiry, cache-only mode returns no
+verdict. The next authorized online lookup checks again. Expired entries
+may remain on disk until replaced or evicted. Reports for known files,
+including those with zero detections, last until refreshed or evicted.
+
+A failed request never creates or renews an entry. A cache read error
+stops even an explicit refresh before any external request. The database defaults
+to 1 GB (1,000,000,000 bytes), rounded down to whole pages with a minimum
+setting of 32,768 bytes. SQLite can use extra space during a transaction.
+Both settings are optional.
+
 ### Forensic tool kit
 
 Set `sandbox.kit` to the absolute path of a dedicated, trusted

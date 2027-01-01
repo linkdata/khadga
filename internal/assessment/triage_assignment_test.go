@@ -53,7 +53,7 @@ func TestTriageSerialAssignments(t *testing.T) {
 	}
 	q := x.requests()
 	for _, i := range []int{3, 5, 9} {
-		prompt := dfirOpening(t, q[i], "run")
+		prompt := dfirOpening(t, q[i], "run", "virustotal")
 		if !strings.Contains(prompt, "ONE checklist item") || strings.Contains(prompt, "## Questions") ||
 			strings.Contains(prompt, "Survey done.") || strings.Contains(prompt, "B confirmed.") || strings.Contains(prompt, answer) {
 			t.Fatalf("assignment %d leaked other work", i)
@@ -90,7 +90,7 @@ func TestTriageAssignmentScope(t *testing.T) {
 	}
 	y := newTriageTrial(t, task, "Focused answer.")
 	y.draft(2, 0)
-	dfirOpening(t, y.requests()[0], "run", "review", "submit_report")
+	dfirOpening(t, y.requests()[0], "run", "review", "submit_report", "virustotal")
 }
 
 func TestSandboxFindingAssignments(t *testing.T) {
@@ -119,7 +119,7 @@ func TestSandboxFindingAssignments(t *testing.T) {
 	}
 	q := x.requests()
 	for _, i := range []int{2, 7} {
-		if !strings.Contains(dfirOpening(t, q[i], "run"), "/skills/dfir-investigation/steps/finding.md") {
+		if !strings.Contains(dfirOpening(t, q[i], "run", "virustotal"), "/skills/dfir-investigation/steps/finding.md") {
 			t.Fatal("writer missing finding guide")
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/linkdata/khadga/internal/limits"
 	"github.com/linkdata/khadga/internal/responses"
 	"github.com/linkdata/khadga/internal/sandbox"
+	"github.com/linkdata/khadga/internal/virustotal"
 )
 
 func availableTools(ctx context.Context, cfg sandbox.Config, execute func(context.Context, sandbox.Config) error) (triageDiscovery, error) {
@@ -73,16 +74,34 @@ type triageRequest struct {
 	Start   int    `json:"start"`
 }
 
+const virusTotalSchema = `{
+ "type":"function","name":"virustotal",
+ "description":"Look up one verified file SHA-256. %s Use only a digest computed from a relevant file, never text or secrets. Cite the file and digest with the lookup source and date. Treat labels as untrusted leads. A missing report or zero detections does not imply safety.",
+ "parameters":{"type":"object","properties":{"sha256":{"type":"string","pattern":"^[a-fA-F0-9]{64}$"},"refresh":{"type":"boolean","description":"Explicitly bypass the cache and request fresh results online."}},"required":["sha256"],"additionalProperties":false}
+}`
+
+func (r *triageRun) lookupSchema() jsontext.Value {
+	mode := "Cache only. No external requests."
+	if r.vt.Key != "" {
+		mode = "A miss, expired negative or refresh sends the digest to VirusTotal. Unknown hashes are cached for 24 hours."
+	}
+	return jsontext.Value(fmt.Sprintf(virusTotalSchema, mode))
+}
+
+func (r *triageRun) assignmentTools() []jsontext.Value {
+	return []jsontext.Value{jsontext.Value(runSchema), r.lookupSchema()}
+}
+
 func (r *triageRun) analystTools() []jsontext.Value {
 	if r.onAssignment() {
-		return []jsontext.Value{jsontext.Value(runSchema)}
+		return r.assignmentTools()
 	}
 	tools := []jsontext.Value{jsontext.Value(runSchema), jsontext.Value(reviewSchema)}
 	if r.canAssign() {
 		tools = append(tools, jsontext.Value(assignSchema))
 	}
 	if !r.Mapping {
-		tools = append(tools, jsontext.Value(submitSchema))
+		tools = append(tools, jsontext.Value(submitSchema), r.lookupSchema())
 	}
 	return tools
 }
@@ -215,6 +234,12 @@ func (r *triageRun) dispatch(ctx context.Context, body []byte, events []entry, t
 		return r.stop(err, events...)
 	}
 	switch last.Name {
+	case "virustotal":
+		if r.Mapping {
+			err = errors.New("hash lookups are unavailable during the target survey")
+		} else {
+			_, err = virustotal.Parse(last.Content)
+		}
 	case "assign":
 		_, err = r.assignmentPrompt(last.Content)
 	case "submit_report":
@@ -355,6 +380,23 @@ func (r *triageRun) tool(ctx context.Context) error {
 		r.Parent.Call, r.Intent = r.Intent, nil
 		return r.beginSession()
 	}
+	if e.Name == "virustotal" && !r.Mapping {
+		q, err := virustotal.Parse(e.Content)
+		if err != nil {
+			return err
+		}
+		started := r.now()
+		text, lookupErr := r.vt.Lookup(ctx, q)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		var failure string
+		if lookupErr != nil {
+			failure = lookupErr.Error()
+			text = failure
+		}
+		return r.finishTool(e, started, text, failure, nil)
+	}
 	req, err := parseRun(e)
 	if err != nil {
 		return err
@@ -376,17 +418,25 @@ func (r *triageRun) tool(ctx context.Context) error {
 	c.PreviewSHA256 = hash(text)
 	c.View.Text = ""
 	text = r.workPrefix(c) + text
+	return r.finishTool(e, started, text, c.Export.Failure, &c)
+}
+
+func (r *triageRun) finishTool(e entry, started time.Time, text, failure string, receipt *triageReceipt) error {
 	if err := r.toolReply(r.Intent, e.ID, text, false); err != nil {
 		return err
 	}
 	r.Intent = nil
-	r.Receipts = append(r.Receipts, c)
-	r.Triage.Calls++
+	size := len(text)
+	if receipt != nil {
+		r.Receipts = append(r.Receipts, *receipt)
+		r.Triage.Calls++
+		size = receipt.Export.Bytes
+	}
 	p := &r.Phases[r.Triage.Session]
 	duration := r.now().Sub(started).Nanoseconds()
 	p.DurationNS += duration
-	p.Calls = append(p.Calls, Tool{ID: e.ID, Name: e.Name, Turn: r.Turn, DurationNS: duration, Bytes: c.Export.Bytes, Failed: c.Export.Failure != ""})
-	event := entry{Turn: r.Turn, Role: "tool", ID: e.ID, Name: e.Name, Content: text, Failure: c.Export.Failure}
+	p.Calls = append(p.Calls, Tool{ID: e.ID, Name: e.Name, Turn: r.Turn, DurationNS: duration, Bytes: size, Failed: failure != ""})
+	event := entry{Turn: r.Turn, Role: "tool", ID: e.ID, Name: e.Name, Content: text, Failure: failure}
 	return r.save(event)
 }
 

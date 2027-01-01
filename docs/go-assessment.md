@@ -79,6 +79,12 @@ other case files and previous conversations stay out of the initial prompt. The
 tools work offline. For memory analysis, put any available Volatility
 symbols in the kit's `symbols/` directory.
 
+After the survey, the lead and assigned investigators can use
+[`virustotal`](settings.md#virustotal-lookups) for SHA-256 reputation.
+The supervisor checks its private cache. Only `-virustotal` with a
+configured key permits an online query. Inspect the source and retrieval
+time in the chat. A cache miss or no detections leaves reputation unresolved.
+
 **For a question-directed examination**, add `-brief questions.md`.
 This starts the investigator directly, without the survey or separate
 assignments, so the brief can limit collection.

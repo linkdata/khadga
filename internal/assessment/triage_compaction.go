@@ -47,7 +47,7 @@ func (r *triageRun) ask(ctx context.Context) error {
 		if r.Mapping {
 			r.Mapping = false
 			if r.NextTokens > 0 {
-				r.NextTokens += estimateTokens(submitSchema + assignSchema)
+				r.NextTokens += estimateTokens(submitSchema + assignSchema + string(r.lookupSchema()))
 			}
 		}
 		reminder = reportReminder
@@ -144,7 +144,7 @@ func (r *triageRun) sessionWork(ctx context.Context, lastOnly bool) (string, str
 		if err := json.Unmarshal(r.History[2*n+1], &call); err != nil {
 			return "", "", err
 		}
-		if call.Name == "review" || call.Name == "assign" {
+		if call.Name == "review" || call.Name == "assign" || call.Name == "virustotal" {
 			if show {
 				first, _, _ := strings.Cut(*result.Output, "\n")
 				if call.Name == "assign" && lastOnly {

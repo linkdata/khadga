@@ -1,7 +1,6 @@
 package assessment
 
 import (
-	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -11,7 +10,7 @@ import (
 
 const assignSchema = `{
  "type":"function","name":"assign",
- "description":"Delegate one evidence check or the writing of one report finding to a fresh investigator. Include the question, scope, relevant paths or exports and where to stop. It has run and shares /work, but no chat history. For writing, name the output file. Call review separately for a critic.",
+ "description":"Delegate one evidence check or the writing of one report finding to a fresh investigator. Include the question, scope, relevant paths or exports and where to stop. It has run and virustotal and shares /work, but no chat history. For writing, name the output file. Call review separately for a critic.",
  "parameters":{"type":"object","properties":{"question":{"type":"string"}},"required":["question"],"additionalProperties":false}
 }`
 
@@ -31,7 +30,7 @@ func (r *triageRun) assignmentPrompt(raw string) (string, error) {
 		return "", errors.New("assign requires a single question from the lead investigator")
 	}
 	prompt := r.taskPrompt(investigation.Item + "\nQuestion from the lead investigator\n" + q.Question)
-	body, err := r.model.Request(triageHistory(prompt), []jsontext.Value{jsontext.Value(runSchema)}, "")
+	body, err := r.model.Request(triageHistory(prompt), r.assignmentTools(), "")
 	if err != nil || len(body) > maxRequestBytes || estimateTokens(string(body)) > inputLimit(r.Limits["context_tokens"]) {
 		return "", errors.New("assignment exceeds the model context or request size, send a smaller question")
 	}

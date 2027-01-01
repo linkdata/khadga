@@ -79,7 +79,7 @@ func TestSandboxBlindTriage(t *testing.T) {
 					if len(body.Tools) != 2 || len(body.Messages) != 1 || !strings.Contains(prompt, "Map the targets") {
 						t.Error("expected an inventory assignment without report submission")
 					}
-				} else if len(body.Tools) != 4 || body.Tools[2].Function.Name != "assign" || body.Tools[3].Function.Name != "submit_report" ||
+				} else if len(body.Tools) != 5 || body.Tools[4].Function.Name != "virustotal" || body.Tools[2].Function.Name != "assign" || body.Tools[3].Function.Name != "submit_report" ||
 					strings.Contains(prompt, ready) || !strings.Contains(prompt, "/skills/dfir-investigation/steps/coordinate.md") {
 					t.Error("expected a fresh investigation after mapping")
 				}

@@ -51,13 +51,20 @@ func (r *triageRun) prepareInvestigation(project *os.File, cfg settings.Settings
 		}
 		brief = guidancePrompt(files)
 	}
+	r.vt.CacheBytes = cfg.VirusTotal.CacheBytes
+	if opt.VirusTotal {
+		if cfg.VirusTotal.APIKey == "" {
+			return errors.New("-virustotal requires virustotal.api_key in khadga.json. Omit the flag for cache-only lookups")
+		}
+		r.vt.Key = cfg.VirusTotal.APIKey
+	}
 	current := triageBindings{
 		Model:  hash(fmt.Sprintf("%#v", cfg.Model)),
 		Limits: hash(fmt.Sprintf("%#v", cfg.Limits)),
 		Mounts: hash(fmt.Sprintf("%#v", cfg.Sandbox.ReadOnlyMounts)),
 		Kit:    hash(cfg.Sandbox.Kit),
 		Brief:  hash(brief),
-		Method: hash(fmt.Sprintf("%q %q %q %q %q", runSchema+assignSchema+submitSchema, summaryPrompt+runReminder+reportReminder, reviewSchema+recordSchema+finishReview, r.skillDigest, r.method)),
+		Method: hash(fmt.Sprintf("%q %q %q %q %q", runSchema+assignSchema+submitSchema+virusTotalSchema, summaryPrompt+runReminder+reportReminder, reviewSchema+recordSchema+finishReview, r.skillDigest, r.method)),
 	}
 	if opt.Resume {
 		switch {

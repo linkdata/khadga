@@ -52,12 +52,18 @@ func (m Model) Reviewer() Model {
 }
 
 type Settings struct {
-	Model   Model  `json:"model"`
-	Limits  Limits `json:"limits"`
-	Sandbox struct {
+	Model      Model      `json:"model"`
+	Limits     Limits     `json:"limits"`
+	VirusTotal VirusTotal `json:"virustotal"`
+	Sandbox    struct {
 		Kit            string   `json:"kit,omitempty"`
 		ReadOnlyMounts []string `json:"read_only_mounts"`
 	} `json:"sandbox"`
+}
+
+type VirusTotal struct {
+	CacheBytes int64  `json:"cache_bytes"`
+	APIKey     string `json:"-"` // Supervisor only. Never serialize the key into tasks or checkpoints.
 }
 
 type Limits struct {
@@ -72,6 +78,7 @@ func Defaults() Settings {
 	var s Settings
 	s.Model = Model{Scheme: "https", Auth: "bearer", InnerPort: 11434,
 		ContextTokens: defaultContextTokens, ReviewerContextTokens: defaultContextTokens}
+	s.VirusTotal.CacheBytes = 1_000_000_000
 	s.Limits = Limits{FirstOutput: limits.FirstOutput, Item: limits.Item, Turns: limits.Turns, HandoffPercent: 50}
 	return s
 }
@@ -103,8 +110,13 @@ func Load() (Settings, string, error) {
 			*Model
 			Token string `json:"token"`
 		} `json:"model"`
+		VirusTotal struct {
+			*VirusTotal
+			Key string `json:"api_key"`
+		} `json:"virustotal"`
 	}
 	file.Settings, file.Model.Model = &s, &s.Model
+	file.VirusTotal.VirusTotal = &s.VirusTotal
 	duration := json.UnmarshalFunc(func(raw []byte, out *time.Duration) error {
 		var text string
 		if err := json.Unmarshal(raw, &text); err != nil {
@@ -128,6 +140,7 @@ func Load() (Settings, string, error) {
 		}
 		return Settings{}, "", errors.New("invalid khadga.json")
 	}
+	s.VirusTotal.APIKey = file.VirusTotal.Key
 	if err := s.validate(filepath.Join(home, localFile)); err != nil {
 		return Settings{}, "", err
 	}
@@ -225,11 +238,14 @@ func (m Model) CheckGateway(token string) error {
 	if err := m.validateServer(); err != nil {
 		return err
 	}
-	if (m.Auth == "bearer") != (token != "") || len(token) > MaxTokenBytes ||
-		strings.IndexFunc(token, func(r rune) bool { return r < '!' || r > '~' }) >= 0 {
+	if (m.Auth == "bearer") != (token != "") || !validToken(token) {
 		return errors.New("invalid gateway credential")
 	}
 	return nil
+}
+
+func validToken(s string) bool {
+	return len(s) <= MaxTokenBytes && strings.IndexFunc(s, func(r rune) bool { return r < '!' || r > '~' }) < 0
 }
 
 func validateSelection(prefix, id, effort string, contextTokens int) error {
@@ -264,6 +280,10 @@ func (s Settings) validate(path string) error {
 		}
 	}
 	switch {
+	case !validToken(s.VirusTotal.APIKey):
+		return errors.New("virustotal.api_key: expected printable ASCII without spaces")
+	case s.VirusTotal.CacheBytes < 32768:
+		return errors.New("virustotal.cache_bytes: expected at least 32768 bytes")
 	case s.Model.InnerPort < 1 || s.Model.InnerPort > 65535:
 		return errors.New("model.inner_port: expected 1 to 65535")
 	case s.Limits.FirstOutput <= 0:

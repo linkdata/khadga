@@ -31,6 +31,8 @@ func TestHelp(t *testing.T) {
 		want string
 	}{
 		{[]string{"-h"}, "evidence/"},
+		{[]string{"-h"}, "virustotal.api_key"},
+		{[]string{"-h"}, "only the local cache"},
 		{[]string{"-h"}, "override sandbox.kit"},
 		{[]string{"-h"}, "Startup lists the tools"},
 		{[]string{"--help"}, "khadga [-brief FILE] [-kit DIR]"},
@@ -185,6 +187,7 @@ func TestProjectOptions(t *testing.T) {
 	for _, args := range [][]string{
 		{"-chat"}, {"-resume", "."}, {"-report"}, {"-guest", "."}, {"-export", "log.txt"}, {"-keep"}, {"-gateway", "elsewhere"},
 		{"-triage", "-gateway", "-chat"}, {"-gateway"}, {"-brief="}, {"-kit="},
+		{"practice", "-virustotal"}, {"assess", "-virustotal"},
 		{"practice", "-brief", "questions.md"}, {"practice", "-kit", "/tools"}, {"practice", "-chat"},
 		{"assess", "-report", "-kit", "/tools"},
 		{"assess", "-resume", ".", "-review-collection", "-gateway", "-chat"},
